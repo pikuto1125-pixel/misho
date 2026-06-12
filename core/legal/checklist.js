@@ -1,0 +1,187 @@
+// 機械コンプライアンスチェック
+// 実在した Stripe 本番審査不備 13 パターン（2026-05 ZeroCreate 実録：規約 6 + プラポリ 4 + 特商法 3）を
+// 生成文書に対する検査として固定する。負変異テスト（test/legal.test.js）で
+// 「各パターンを欠いた文書は必ず検出される」ことを保証する = 盲採点ゲートの応用。
+//
+// severity: major = 公開ブロック級 / minor = 改善推奨 / warn = 注意喚起
+
+import { lintSellerConfig } from '../src/checkout.js';
+
+const CHECKS = [
+  // ---- 利用規約（実録 重大 6 件）----
+  {
+    id: 'T1_AI_DISCLAIMER',
+    target: 'terms',
+    severity: 'major',
+    appliesIf: (cfg) => Boolean(cfg.ai?.usesExternalAI), // AI 機能を持つ商品のみ（生成物のみの場合は T4 が IP 面を担保）
+    test: (html) => /AI[^。]{0,40}(出力|生成)[^。]{0,80}(保証しません|保証するものではありません)/.test(html),
+    message: 'AI 出力の正確性を保証しない旨の免責条項がありません',
+  },
+  {
+    id: 'T2_EXTERNAL_AI_CONSENT',
+    target: 'terms',
+    severity: 'major',
+    appliesIf: (cfg) => cfg.ai?.usesExternalAI,
+    test: (html) => /外部\s*AI[^。]{0,60}送信[^。]{0,120}同意/.test(html),
+    message: '外部 AI サービスへのデータ送信に対する同意条項がありません',
+  },
+  {
+    id: 'T3_SUBSCRIPTION_DETAIL',
+    target: 'terms',
+    severity: 'major',
+    appliesIf: (cfg) => Boolean(cfg.subscription),
+    test: (html) => /自動更新/.test(html) && /解約/.test(html) && /(日割り|返金)/.test(html),
+    message: 'サブスクリプション条項が不足しています（自動更新・解約・返金の取扱い）',
+  },
+  {
+    id: 'T4_AI_IP_RIGHTS',
+    target: 'terms',
+    severity: 'major',
+    appliesIf: (cfg) => cfg.ai?.generatedContent,
+    test: (html) => /AI[^。]{0,60}生成[^。]{0,80}(帰属|許諾)/.test(html),
+    message: 'AI 生成物の知的財産権の帰属・利用許諾の記載がありません',
+  },
+  {
+    id: 'T5_SUSPENSION_FEES',
+    target: 'terms',
+    severity: 'major',
+    test: (html) => /(停止|中断)[^。]{0,120}料金[^。]{0,120}(返金|減額|取扱い)/.test(html),
+    message: 'サービス提供停止時の料金の取扱いの記載がありません',
+  },
+  {
+    id: 'T6_CHANGE_NOTICE',
+    target: 'terms',
+    severity: 'major',
+    test: (html) => /規約[^。]{0,30}変更[^。]{0,160}(日前|通知|周知)/.test(html),
+    message: '規約変更時の事前通知方法・効力発生の記載がありません',
+  },
+  // ---- プライバシーポリシー（実録 4 件 + 未成年 1 件）----
+  {
+    id: 'P1_AI_PROCESSING_TRANSPARENCY',
+    target: 'privacy',
+    severity: 'major',
+    appliesIf: (cfg) => cfg.ai?.usesExternalAI,
+    test: (html) => /外部\s*AI[^。]{0,80}送信/.test(html),
+    message: '外部 AI でのデータ処理についての透明性記載がありません',
+  },
+  {
+    id: 'P2_COLLECTED_SPECIFICITY',
+    target: 'privacy',
+    severity: 'major',
+    test: (html) => /メールアドレス/.test(html) && /決済/.test(html),
+    message: '取得する情報が具体的に列挙されていません（テンプレのまま）',
+  },
+  {
+    id: 'P3_EXTERNAL_TRANSMISSION',
+    target: 'privacy',
+    severity: 'major',
+    test: (html) => /Stripe/.test(html),
+    message: '決済事業者等への外部送信の開示がありません',
+  },
+  {
+    id: 'P4_RETENTION_PERIOD',
+    target: 'privacy',
+    severity: 'major',
+    test: (html) => /(保存期間|年間保存|7\s*年)/.test(html),
+    message: 'データ保持期間の記載がありません',
+  },
+  {
+    id: 'P5_MINORS',
+    target: 'privacy',
+    severity: 'minor',
+    test: (html) => /(16\s*歳未満|未成年)/.test(html),
+    message: '未成年者の利用についての記載がありません',
+  },
+  // ---- 特商法表記（実録 3 件 + 法定省略不可項目）----
+  {
+    id: 'K1_LUMP_SUM_EXPLICIT',
+    target: 'tokusho',
+    severity: 'major',
+    test: (html) => /一括前払い/.test(html),
+    message: '一括前払いであることの明示がありません',
+  },
+  {
+    id: 'K2_TAX_MENTION',
+    target: 'tokusho',
+    severity: 'major',
+    test: (html) => /税込/.test(html) && /消費税/.test(html),
+    message: '税込価格表示と消費税についての独立した記述がありません',
+  },
+  {
+    id: 'K3_CANCEL_DEADLINE',
+    target: 'tokusho',
+    severity: 'major',
+    appliesIf: (cfg) => Boolean(cfg.subscription),
+    test: (html) => /解約[^。]{0,60}(まで|期限)/.test(html),
+    message: 'サブスクリプションの解約期限が明確に記載されていません',
+  },
+  {
+    id: 'K4_REFUND_POLICY',
+    target: 'tokusho',
+    severity: 'major', // 返品特約は特商法上の省略不可項目
+    test: (html) => /(返品|キャンセル|返金)/.test(html),
+    message: '返品・キャンセルに関する事項（返品特約）がありません。特商法上、省略できません',
+  },
+  {
+    id: 'K5_ENVIRONMENT',
+    target: 'tokusho',
+    severity: 'major', // ソフトウェア等の動作環境も省略不可項目
+    test: (html) => /動作環境/.test(html),
+    message: 'デジタル商品の動作環境の記載がありません。特商法上、省略できません',
+  },
+  {
+    id: 'K6_IDENTITY_OR_DISCLOSURE',
+    target: 'tokusho',
+    severity: 'major',
+    test: (html, cfg) =>
+      cfg.seller?.disclosureMode === 'on_request'
+        ? /請求があれば遅滞なく開示/.test(html)
+        : /販売業者/.test(html) && Boolean(cfg.seller?.legalName),
+    message: '事業者特定情報（または請求時開示方式の明示）がありません',
+  },
+  {
+    id: 'K7_CONTACT',
+    target: 'tokusho',
+    severity: 'major',
+    test: (html, cfg) => Boolean(cfg.contactEmail) && html.includes(cfg.contactEmail),
+    message: '連絡先メールアドレスの記載がありません',
+  },
+  {
+    id: 'K8_DELIVERY_TIMING',
+    target: 'tokusho',
+    severity: 'major',
+    test: (html) => /引渡時期/.test(html) || /引渡し/.test(html),
+    message: '商品の引渡時期の記載がありません',
+  },
+];
+
+export function runComplianceChecklist(docs, cfg) {
+  const failures = [];
+  const skipped = [];
+  for (const check of CHECKS) {
+    if (check.appliesIf && !check.appliesIf(cfg)) {
+      skipped.push(check.id);
+      continue;
+    }
+    const html = docs[check.target];
+    if (typeof html !== 'string' || !html) {
+      failures.push({ id: check.id, severity: 'major', message: `${check.target} 文書がありません` });
+      continue;
+    }
+    if (!check.test(html, cfg)) {
+      failures.push({ id: check.id, severity: check.severity, message: check.message });
+    }
+  }
+  // 出品設定 lint（凍結リスク等）も統合
+  const lint = lintSellerConfig(cfg);
+  const majors = failures.filter((f) => f.severity === 'major').concat(lint.findings.filter((f) => f.severity === 'major'));
+  return {
+    ok: majors.length === 0,
+    failures,
+    configFindings: lint.findings,
+    skipped,
+    summary: `major ${majors.length} / minor ${failures.filter((f) => f.severity === 'minor').length} / warn ${lint.findings.filter((f) => f.severity === 'warn').length}（skip ${skipped.length}）`,
+  };
+}
+
+export const CHECK_IDS = CHECKS.map((c) => c.id);

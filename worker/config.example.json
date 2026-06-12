@@ -1,0 +1,32 @@
+{
+  "brandName": "AI Hack Lab",
+  "baseUrl": "https://store.example.com",
+  "descriptorSuffix": "AIHACKLAB",
+  "enableKonbini": false,
+  "keyPrefix": "PACK",
+  "maxDownloads": 5,
+  "downloadTtlMs": 86400000,
+  "products": {
+    "kit_websuite": {
+      "name": "WEBテスト解法の型キット",
+      "amountJpy": 1500,
+      "license": true,
+      "files": [{ "id": "pdf_main", "filename": "websuite_kit_v1.pdf" }]
+    }
+  },
+  "files": {
+    "pdf_main": { "r2Key": "products/websuite_kit_v1.pdf", "contentType": "application/pdf", "filename": "websuite_kit_v1.pdf" }
+  },
+  "legal": {
+    "brandName": "AI Hack Lab",
+    "siteUrl": "https://store.example.com",
+    "contactEmail": "contact@example.com",
+    "descriptorSuffix": "AIHACKLAB",
+    "seller": { "disclosureMode": "on_request", "invoice": { "qualified": false } },
+    "environment": ["モダンブラウザ（Chrome / Edge / Safari 最新版）", "PDF 閲覧環境"],
+    "ai": { "usesExternalAI": false, "generatedContent": true },
+    "products": {
+      "kit_websuite": { "name": "WEBテスト解法の型キット", "amountJpy": 1500 }
+    }
+  }
+}

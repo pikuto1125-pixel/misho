@@ -1,0 +1,19 @@
+# コピーして wrangler.toml にし、自分の値を入れる
+# secrets は wrangler secret put で登録（ファイルに書かない）:
+#   wrangler secret put STRIPE_SECRET_KEY
+#   wrangler secret put STRIPE_WEBHOOK_SECRET
+#   wrangler secret put DOWNLOAD_TOKEN_SECRET
+#   wrangler secret put ADMIN_TOKEN        # MCP / 管理 API 用（未設定なら admin ルートは無効）
+name = "misho"
+main = "src/index.js"
+compatibility_date = "2026-06-01"
+compatibility_flags = ["nodejs_compat"]   # core が node:crypto を使うため必須
+
+[[d1_databases]]
+binding = "DB"
+database_name = "store-rail"
+database_id = "YOUR_D1_DATABASE_ID"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "store-rail-files"

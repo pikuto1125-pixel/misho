@@ -1,0 +1,14 @@
+{
+  "name": "misho",
+  "version": "0.1.0",
+  "private": true,
+  "description": "実生（みしょう / Misho）— 日本の個人開発者のための直販レール OSS。接ぎ木でなく、種から。Stripe checkout + ライセンスキー + 特商法/インボイス/規約ジェネレータ + 機械コンプライアンスチェック",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test \"core/test/*.test.js\" \"worker/test/*.test.js\" \"mcp/test/*.test.js\""
+  },
+  "license": "MIT"
+}
