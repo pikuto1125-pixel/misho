@@ -74,21 +74,34 @@ export function createApp({ store, config, secrets, files, fetchImpl = fetch, no
     return { ...rest, orderId: order?.id ?? null }; // ライセンスキー等の秘匿値は webhook 応答に含めない
   }
 
+  // ライセンスキーの伏字（期限後の session_id 漏洩で全文が見えないように・S-2）
+  function maskLicenseKey(key) {
+    const s = String(key);
+    if (s.length <= 8) return s.slice(0, 2) + '*'.repeat(Math.max(s.length - 4, 1)) + s.slice(-2);
+    return s.slice(0, 4) + s.slice(4, -4).replace(/[^-]/g, '*') + s.slice(-4);
+  }
+
   async function buildOrderView(sessionId) {
     const order = await store.getOrderBySession(sessionId);
     if (!order) return null;
     const product = config.products?.[order.productId] ?? {};
     const license = await store.getLicenseByOrder(order.id);
-    const expiresAt = now() + (config.downloadTtlMs ?? DEFAULT_DOWNLOAD_TTL_MS);
-    const downloads = (product.files ?? []).map((f) => ({
+    // 期限は「購入時刻 + TTL」に固定（S-3: now() 起点だと /thanks 再表示のたびに延命し UI 表記と乖離する）
+    const expiresAt = order.paidAt + (config.downloadTtlMs ?? DEFAULT_DOWNLOAD_TTL_MS);
+    const expired = now() > expiresAt;
+    const downloads = expired ? [] : (product.files ?? []).map((f) => ({
       fileId: f.id,
       filename: f.filename ?? f.id,
       path: `/dl/${signDownloadToken({ orderId: order.id, fileId: f.id, expiresAt }, secrets.downloadTokenSecret)}`,
     }));
+    const fullKey = license?.key ?? null;
     return {
       order: { id: order.id, productId: order.productId, amountTotal: order.amountTotal, currency: order.currency },
       productName: product.name ?? order.productId,
-      licenseKey: license?.key ?? null,
+      licenseKey: fullKey == null ? null : expired ? maskLicenseKey(fullKey) : fullKey,
+      licenseKeyMasked: expired && fullKey != null,
+      expiresAt,
+      expired,
       downloads,
       receiptPath: `/receipt?session_id=${encodeURIComponent(sessionId)}`,
     };
@@ -121,14 +134,24 @@ a.btn{display:inline-block;background:#2b6cb0;color:#fff;text-decoration:none;bo
       return html(page('決済を確認しています', '<h1>決済を確認しています…</h1><p>このページは数秒ごとに自動更新されます。そのままお待ちください。</p>', '<meta http-equiv="refresh" content="3">'));
     }
     const ttlH = Math.round((config.downloadTtlMs ?? DEFAULT_DOWNLOAD_TTL_MS) / 3600000);
+    const contact = config.legal?.contactEmail ? `<p class="note">お困りの際: ${esc(config.legal.contactEmail)}</p>` : '';
+    if (view.expired) {
+      const body = `<h1>ダウンロード期限が過ぎています</h1>
+<p>${esc(view.productName)}</p>
+${view.licenseKey ? `<p>ライセンスキー（一部伏字）:</p><div class="key">${esc(view.licenseKey)}</div>` : ''}
+<p class="note">ダウンロードリンクの有効期限（購入から約 ${ttlH} 時間）が過ぎました。再発行が必要な場合はご連絡ください。</p>
+<p><a href="${esc(view.receiptPath)}">領収書を表示</a></p>
+${contact}`;
+      return html(page('ダウンロード期限切れ', body));
+    }
     const dlLinks = view.downloads.map((d) => `<p><a class="btn" href="${esc(d.path)}">📥 ${esc(d.filename)}</a></p>`).join('');
     const body = `<h1>ご購入ありがとうございます</h1>
 <p>${esc(view.productName)}</p>
 ${view.licenseKey ? `<p>ライセンスキー（保管してください）:</p><div class="key">${esc(view.licenseKey)}</div>` : ''}
 ${dlLinks}
-<p class="note">ダウンロードは ${Number(config.maxDownloads ?? 5)} 回まで・このリンクの有効期限は約 ${ttlH} 時間です。</p>
+<p class="note">ダウンロードは ${Number(config.maxDownloads ?? 5)} 回まで・有効期限は購入から約 ${ttlH} 時間です。</p>
 <p><a href="${esc(view.receiptPath)}">領収書を表示</a></p>
-${config.legal?.contactEmail ? `<p class="note">お困りの際: ${esc(config.legal.contactEmail)}</p>` : ''}`;
+${contact}`;
     return html(page('ご購入ありがとうございます', body));
   }
 

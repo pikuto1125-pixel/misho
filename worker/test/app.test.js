@@ -291,3 +291,56 @@ test('DL：配信失敗（ファイル不在・ストレージ例外）では残
   assert.equal(exhausted.status, 403);
   assert.equal((await exhausted.json()).reason, 'exhausted');
 });
+
+test('S-3: DL 期限は購入時刻アンカー（/thanks 再表示で延命しない）+ S-2: 期限後はキー伏字', async () => {
+  // 可変クロックを注入：購入時 T0 → TTL 内 → TTL 超過 を 1 つの app で再現
+  const T0 = 1_750_000_000_000;
+  let clock = T0;
+  const { app } = makeApp({ now: () => clock });
+  const session = { ...SESSION, id: 'cs_test_expiry1' };
+  // 署名タイムスタンプも偽クロックに合わせる（署名検証 tolerance 300s があるため）
+  const payload = JSON.stringify({ type: 'checkout.session.completed', data: { object: session } });
+  const whReq = new Request('https://store.test/webhook/stripe', {
+    method: 'POST',
+    body: payload,
+    headers: { 'stripe-signature': signStripePayload(payload, SECRETS.stripeWebhookSecret, T0) },
+  });
+  assert.equal((await app.fetch(whReq)).status, 200);
+
+  // TTL 内：フルキー + DL リンクあり・expiresAt は purchase + TTL（now 起点でない）
+  clock = T0 + 60_000;
+  const fresh = await (await app.fetch(new Request('https://store.test/api/order?session_id=cs_test_expiry1'))).json();
+  assert.equal(fresh.expired, false);
+  assert.equal(fresh.licenseKeyMasked, false);
+  assert.ok(!fresh.licenseKey.includes('*'));
+  assert.equal(fresh.downloads.length, 1);
+  assert.equal(fresh.expiresAt, T0 + 24 * 3600 * 1000); // default TTL・purchase アンカー
+  const dlPath = fresh.downloads[0].path;
+
+  // TTL 内の再表示でも expiresAt は動かない（延命しない）
+  clock = T0 + 2 * 3600 * 1000;
+  const again = await (await app.fetch(new Request('https://store.test/api/order?session_id=cs_test_expiry1'))).json();
+  assert.equal(again.expiresAt, fresh.expiresAt);
+
+  // TTL 超過：/api/order はキー伏字 + DL リンクなし
+  clock = T0 + 25 * 3600 * 1000;
+  const stale = await (await app.fetch(new Request('https://store.test/api/order?session_id=cs_test_expiry1'))).json();
+  assert.equal(stale.expired, true);
+  assert.equal(stale.licenseKeyMasked, true);
+  assert.ok(stale.licenseKey.includes('*'));
+  assert.ok(stale.licenseKey.length >= 8); // 先頭/末尾は照合用に残る
+  assert.equal(stale.downloads.length, 0);
+
+  // /thanks も期限切れページ（フルキーを出さない・refresh ループにしない）
+  const thanksRes = await app.fetch(new Request('https://store.test/thanks?session_id=cs_test_expiry1'));
+  assert.equal(thanksRes.status, 200);
+  const thanksHtml = await thanksRes.text();
+  assert.ok(thanksHtml.includes('期限'));
+  assert.ok(!thanksHtml.includes(fresh.licenseKey)); // フルキー全文は出ない
+  assert.ok(!thanksHtml.includes('/dl/'));
+
+  // 期限内に署名された旧トークンも、検証層で期限切れ拒否される
+  const dlRes = await app.fetch(new Request('https://store.test' + dlPath));
+  assert.equal(dlRes.status, 403);
+  assert.equal((await dlRes.json()).reason, 'expired');
+});
