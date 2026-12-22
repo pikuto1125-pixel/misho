@@ -7,6 +7,8 @@ const TIMEOUT_MS = 15_000;
 const MAX_BYTES = 3_000_000;
 const ENOUGH = 4; // 主な 8 項目のうち、これだけ項目名があれば特商法表記のページとみなす
 
+const COPY_INSTEAD = 'ブラウザで開き、文章をすべてコピーしてファイルに保存すると調べられます';
+
 const tryDecode = (bytes, charset) => {
   try {
     return new TextDecoder(charset).decode(bytes);
@@ -55,7 +57,10 @@ async function getPage(url, fetchImpl) {
   } catch (err) {
     throw new Error(`ページを開けません: ${url}（${err.name === 'TimeoutError' ? `${TIMEOUT_MS / 1000} 秒待っても応答がありません` : (err.cause?.code ?? err.message)}）`);
   }
-  if (!res.ok) throw new Error(`ページを開けません: ${url}（HTTP ${res.status}）`);
+  if (!res.ok) {
+    const refused = [401, 403, 429, 503].includes(res.status);
+    throw new Error(`ページを開けません: ${url}（HTTP ${res.status}）${refused ? `\n自動でのアクセスを断られました。${COPY_INSTEAD}` : ''}`);
+  }
   const type = res.headers.get('content-type') ?? '';
   if (type && !/html|text|xml/i.test(type)) throw new Error(`HTML のページではありません: ${url}（${type}）`);
   return { url: res.url || url, html: decodeText(await readLimited(res), type) };
@@ -130,7 +135,7 @@ export async function checkSite(target, { fetchImpl = fetch } = {}) {
     const unreadable = candidates.length > 0 || (best.result.textLength < 300 && /<script/i.test(best.html));
     throw new Error(
       unreadable
-        ? `特商法表記の内容を読み取れません: ${candidates[0] ?? first.url}\nJavaScript で表示するページは読めません。ブラウザで開き、文章をすべてコピーしてファイルに保存すると調べられます`
+        ? `特商法表記の内容を読み取れません: ${candidates[0] ?? first.url}\nJavaScript で表示するページは読めません。${COPY_INSTEAD}`
         : `特商法表記のページが見つかりません: ${first.url}\nページのアドレスが分かる場合は、直接指定してください`,
     );
   }

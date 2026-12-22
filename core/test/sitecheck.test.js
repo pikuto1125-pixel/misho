@@ -66,6 +66,7 @@ before(async () => {
     if (req.url === '/sjis-header') return send('text/html; charset=Shift_JIS', encode(DISCLOSURE, 'shift_jis'));
     if (req.url === '/sjis-meta') return send('text/html', encode(DISCLOSURE.replace('<head>', '<head><meta http-equiv="Content-Type" content="text/html; charset=shift_jis">'), 'shift_jis'));
     if (req.url === '/eucjp-undeclared') return send('text/html', encode(DISCLOSURE, 'euc-jp'));
+    if (req.url === '/refused') return send('text/html', 'Forbidden', 403);
     if (req.url === '/image') return send('image/png', 'x');
     if (PAGES[req.url]) return send('text/html; charset=utf-8', PAGES[req.url]);
     return send('text/html', 'not found', 404);
@@ -115,7 +116,8 @@ test('調べられなかったときは、理由を示して失敗する（問�
   assert.equal(requests.length, 1);
   await assert.rejects(site('/script-only'), /JavaScript で表示するページは読めません/);
   await assert.rejects(site('/to-script-only'), /JavaScript で表示するページは読めません/);
-  await assert.rejects(site('/missing'), /HTTP 404/);
+  await assert.rejects(site('/missing'), /HTTP 404）$/);
+  await assert.rejects(site('/refused'), /HTTP 403）\n自動でのアクセスを断られました。ブラウザで/);
   await assert.rejects(site('/image'), /HTML のページではありません/);
   await assert.rejects(checkSite('http://127.0.0.1:1/'), /ページを開けません/);
   const timeout = () => Promise.reject(Object.assign(new Error('aborted'), { name: 'TimeoutError' }));
