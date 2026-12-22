@@ -27,14 +27,12 @@ export function disclosureReport({ items, title, url, from }) {
   const of = (status) => items.filter((i) => i.status === status);
   const wants = (i) => `（${i.by.map((k) => SOURCES[k].name).join('・')}）`;
   const section = (heading, list, line) => (list.length ? [`${heading} ${list.length} 件`, ...list.map(line), ''] : []);
-  const missing = of('missing');
-  const review = of('review');
   return [
     [title, url].filter(Boolean).join('\n'),
     ...(from ? [`（${from} からリンクをたどりました）`] : []),
     '',
-    ...section('❌ 見つからない', missing, (i) => `  ${i.name}${wants(i)}\n    ${i.note}`),
-    ...section('⚠️ 確認が必要', review, (i) => `  ${i.name}${wants(i)}\n    ${i.note}`),
+    ...section('❌ 見つからない', of('missing'), (i) => `  ${i.name}${wants(i)}\n    ${i.note}\n    書くこと: ${i.how}`),
+    ...section('⚠️ 確認が必要', of('review'), (i) => `  ${i.name}${wants(i)}\n    ${i.note}`),
     ...section('✅ 書いてある', of('ok'), (i) => `  ${i.name}${i.note ? ` … ${i.note}` : ''}`),
     ...section('➖ 当てはまる場合だけ必要', of('na'), (i) => `  ${i.name} … ${i.note}`),
     '書いてあるかどうかを機械で見た結果です。内容が事実か、条件が適法かは判断していません。',

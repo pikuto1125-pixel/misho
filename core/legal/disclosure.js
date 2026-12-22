@@ -98,9 +98,9 @@ const DEFECT =
   /不良|破損|不備|欠陥|瑕疵|不適合|誤送|誤配|誤納|間違|(?<!によ(?:り|って)|イメージと)異な[らりるっ]|不具合|相違|開けな|開かな|壊れ|二重|重複|誤(?:課金|請求|決済)|過剰請求|返金保証|(?:提供|実施|行)[^。\n]{0,6}(?:できな|されな|われな|不能|困難)|(?:当(?:社|方|店|サイト|事務所)|弊社|弊店|販売者|事業者|運営者?)(?:側)?の?(?:責|起因|過失|都合|不手際|ミス)/;
 const HANDLING = /でき|出来|しない|受け|不可|いたし|致し|承|可能|応じ|対応|なし|無し|無料|行[いわっな]|ません|認め/;
 
-// 支払方法の欄に書かれた、支払いの時期（「ご注文時に決済」「前払い」など）。「契約時に案内します」は支払いの時期ではない
+// 支払方法の欄に書かれた、支払いの時期（「（ご注文時）」「ご注文時に決済」「前払い」など）。「契約時に案内します」は支払いの時期ではない
 const PAID_WHEN =
-  /(?:前|後|先)払|即時(?:決済|払)|事前(?:決済|振込)|(?:時|(?<!実)際|とき|後|当日|毎月|翌月|期日|期限|前日|\d+\s*日(?:以内)?)(?:まで)?に?[^。\n]{0,16}(?:決済(?!方法|手段|画面|代行|会社|事業者|サービス|システム|先)|課金|請求(?!書)|支払(?!い?(?:方法|手段))|引き?落と?し|振り?込(?!先|口座|手数料))/;
+  /\([^()\n]{0,8}(?:注文|購入|申し?込み?|決済|手続き?|契約|予約|来店|受け?取り?|お届け|配達)[^()\n]{0,4}(?:時|前|後)\)|(?:前|後|先)払|即時(?:決済|払)|事前(?:決済|振込)|(?:時|(?<!実)際|とき|後|当日|毎月|翌月|期日|期限|前日|\d+\s*日(?:以内)?)(?:まで)?に?[^。\n]{0,16}(?:決済(?!方法|手段|画面|代行|会社|事業者|サービス|システム|先)|課金|請求(?!書)|支払(?!い?(?:方法|手段))|引き?落と?し|振り?込(?!先|口座|手数料))/;
 
 const phonesIn = (text) =>
   [...text.matchAll(PHONE)]
@@ -125,13 +125,14 @@ const isSample = (values) => values.some((v) => PLACEHOLDER.test(v));
 const linesOf = (values) => values.flatMap((v) => v.split('\n')).filter((l) => !BLANK.test(l));
 
 // ---- 検査項目 ----
-// by: 求めているのは誰か（law = 特定商取引法 / stripe = Stripe の案内）
+// by: 求めているのは誰か（law = 特定商取引法 / stripe = Stripe の案内）。how: 何を書けばよいか
 
 const ITEMS = [
   {
     id: 'TITLE',
     name: 'ページの見出し',
     by: ['stripe'],
+    how: '「特定商取引法に基づく表記」か「通信販売に関する表示事項」と書きます',
     check: ({ page }) => {
       const heads = [page.title, ...page.headings].map((s) => s.normalize('NFKC').replace(/\s/g, ''));
       if (heads.some((h) => /特定商取引|通信販売に関する表示事項/.test(h))) return OK();
@@ -142,6 +143,7 @@ const ITEMS = [
     id: 'NAME',
     name: '販売業者の氏名・名称',
     by: ['law', 'stripe'],
+    how: '個人は戸籍上の氏名か、登記した商号。法人は登記上の名称。「請求があれば遅滞なく開示します」と書いて省略もできます',
     label: 'name',
     check: ({ values, absent, page }) => {
       const v = values('name');
@@ -159,6 +161,7 @@ const ITEMS = [
     id: 'ADDRESS',
     name: '所在地',
     by: ['law', 'stripe'],
+    how: '番地と建物名まで。「請求があれば遅滞なく開示します」と書いて省略もできます',
     label: 'address',
     check: ({ values, absent, page }) => {
       const v = values('address');
@@ -176,6 +179,7 @@ const ITEMS = [
     id: 'PHONE',
     name: '電話番号',
     by: ['law', 'stripe'],
+    how: '連絡のつく番号。「請求があれば遅滞なく開示します」と書いて省略もできます',
     label: 'phone',
     check: ({ values, absent, page }) => {
       const v = values('phone', (l) => /電話|TEL|phone/i.test(l));
@@ -191,6 +195,7 @@ const ITEMS = [
     id: 'EMAIL',
     name: 'メールアドレス',
     by: ['stripe'],
+    how: '問い合わせを受けられるアドレス',
     label: 'email',
     check: ({ values, absent, page }) => {
       const found = page.text.match(new RegExp(EMAIL, 'gi')) ?? [];
@@ -206,6 +211,7 @@ const ITEMS = [
     id: 'RESPONSIBLE_PERSON',
     name: '運営統括責任者',
     by: ['stripe'],
+    how: '事業の責任者の氏名',
     label: 'person',
     check: ({ values, labelled }) => {
       const v = values('person');
@@ -223,6 +229,7 @@ const ITEMS = [
     id: 'PRICE',
     name: '販売価格',
     by: ['law', 'stripe'],
+    how: '税込の価格。商品ごとに違うときは「各商品のページに税込で表示」など',
     label: 'price',
     check: ({ values, absent }) => {
       const v = values('price').filter((s) => !(PLACEHOLDER.test(s) && s.length <= 20));
@@ -240,6 +247,7 @@ const ITEMS = [
     id: 'EXTRA_FEES',
     name: '販売価格以外にかかる料金',
     by: ['law', 'stripe'],
+    how: '送料・手数料・通信料など。かからないときは「なし」',
     label: 'extraFee',
     check: ({ values, absent }) => {
       if (values('extraFee').length) return OK();
@@ -250,6 +258,7 @@ const ITEMS = [
     id: 'PAYMENT_METHOD',
     name: '支払方法',
     by: ['law', 'stripe'],
+    how: '使える支払方法をすべて',
     label: 'payMethod',
     check: ({ values, absent }) => {
       if (values('payMethod').length) return OK();
@@ -260,6 +269,7 @@ const ITEMS = [
     id: 'PAYMENT_TIMING',
     name: '支払時期',
     by: ['law', 'stripe'],
+    how: 'いつ支払いが確定するか。「ご注文時に決済されます」など',
     label: 'payTiming',
     check: ({ values, absent }) => {
       if (values('payTiming', (l) => !/方法|手段|種類/.test(l)).length) return OK();
@@ -272,6 +282,7 @@ const ITEMS = [
     id: 'DELIVERY',
     name: '引渡時期',
     by: ['law', 'stripe'],
+    how: '商品が届く時期、または使えるようになる時期',
     label: 'delivery',
     check: ({ values, absent }) => {
       const v = values('delivery');
@@ -284,6 +295,7 @@ const ITEMS = [
     id: 'RETURNS',
     name: '返品・キャンセル',
     by: ['law', 'stripe'],
+    how: '商品に不備があった場合と、お客様の都合の場合の、両方の扱い',
     label: 'returns',
     check: ({ values, absent, page }) => {
       if (!values('returns').length) return absent('returns', { hint: /返品|返金|キャンセル/, note: '見つかりません。法律上、省略できない項目です' });
@@ -309,6 +321,7 @@ const ITEMS = [
     id: 'ENVIRONMENT',
     name: '動作環境',
     by: ['law', 'stripe'],
+    how: 'ソフトウェアを売る場合に、対応する OS や必要な性能',
     label: 'environment',
     check: ({ values, page }) => {
       if (values('environment').length) return OK();
@@ -321,6 +334,7 @@ const ITEMS = [
     id: 'ORDER_PERIOD',
     name: '申込みの期間',
     by: ['law', 'stripe'],
+    how: '申込みに期限がある場合に、その期間',
     label: 'deadline',
     check: ({ values }) => (values('deadline').length ? OK() : NA('申込みに期限がある場合')),
   },
@@ -328,6 +342,7 @@ const ITEMS = [
     id: 'QUANTITY',
     name: '販売数量の制限など',
     by: ['law', 'stripe'],
+    how: '数量の制限や、特別な条件がある場合に、その内容',
     label: 'quantity',
     check: ({ values }) => (values('quantity').length ? OK() : NA('数量の制限や特別な条件がある場合')),
   },
@@ -335,6 +350,7 @@ const ITEMS = [
     id: 'SUBSCRIPTION',
     name: '定期契約の条件',
     by: ['law'],
+    how: '定期購入や月額サービスの場合に、契約の期間・更新・解約の方法と期限',
     label: 'subscription',
     check: ({ page }) => {
       const text = page.text.replace(/(?:自動更新|自動で?更新|継続課金|定期購入|サブスク)[^。\n]{0,24}(?:ではあり|ありません|しません|されません|ございません|なし|行いません)/g, '');
@@ -346,6 +362,7 @@ const ITEMS = [
     id: 'KONBINI',
     name: 'コンビニ決済の条件',
     by: ['stripe'],
+    how: '固定電話か 050 の番号と、問い合わせの受付時間',
     check: ({ values, page }) => {
       if (!values('payMethod').some((s) => /コンビニ/.test(s))) return null;
       const fixed = phonesIn(page.text).some((p) => !/^(?:\+81[-\s()]*|0)[789]0/.test(p));
@@ -354,7 +371,7 @@ const ITEMS = [
   },
 ];
 
-export const DISCLOSURE_ITEM_IDS = ITEMS.map((i) => i.id);
+export const DISCLOSURE_ITEMS = ITEMS.map(({ id, name, by, how }) => ({ id, name, by, how }));
 
 export function checkDisclosure(input) {
   const page = readPage(String(input), itemsOf);
@@ -366,9 +383,10 @@ export function checkDisclosure(input) {
     if (labelled(id, labelTest).length) return MISSING('項目名はありますが、内容が空です');
     return hint?.test(page.text) ? REVIEW('それらしい記載はありますが、項目として見つかりません') : MISSING(note);
   };
-  const items = ITEMS.map(({ id, name, by, label, check }) => {
+  const items = ITEMS.map(({ id, name, by, how, label, check }) => {
     const result = check({ page, values, labelled, absent });
-    return result && { id, name, by, ...result, value: (label && values(label)[0]?.split('\n')[0].slice(0, 80)) || '' };
+    const written = label && labelled(label).find((e) => !BLANK.test(e.value));
+    return result && { id, name, by, how, ...result, value: written ? written.shown.slice(0, 80) : '' };
   }).filter(Boolean);
   const core = ['name', 'address', 'phone', 'person', 'price', 'payMethod', 'delivery', 'returns'];
   return {

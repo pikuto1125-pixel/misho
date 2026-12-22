@@ -52,3 +52,20 @@ jobs:
         with:
           node-version: 24
       - run: npm run smoke
+
+  check-page:
+    name: Check page in Chrome
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Open the page with the sample and look for its findings
+        run: |
+          python3 -m http.server 8000 --bind 127.0.0.1 >/dev/null 2>&1 &
+          curl -sf --retry 20 --retry-connrefused --retry-delay 1 -o /dev/null http://127.0.0.1:8000/check/
+          google-chrome --headless --no-sandbox --virtual-time-budget=5000 --dump-dom 'http://127.0.0.1:8000/check/#sample' > page.html
+          grep -o '<tr class="[a-z]*" id="[A-Z_]*"' page.html
+          grep -q '<tr class="missing" id="PHONE"' page.html
+          grep -q '<tr class="review" id="PRICE"' page.html

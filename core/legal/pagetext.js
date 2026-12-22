@@ -338,7 +338,8 @@ export function readPage(input, itemsOf) {
     // 見出し。見出しタグを使わないページもあるので、リンクではない短い行も候補に入れる
     headings: page.lines.filter((l) => l.kind === 'heading' || (l.kind === 'text' && !l.link && l.text.length <= 40)).map((l) => l.text),
     links: page.links,
-    entries: entries.map(({ label, items, value }) => ({ label, items, value: unify(value.join('\n')) })),
+    // value は照合用（表記の揺れをそろえたもの）、shown はページに書いてあるとおりの 1 行目
+    entries: entries.map(({ label, items, value }) => ({ label, items, value: unify(value.join('\n')), shown: value.find((v) => v.trim()) ?? '' })),
     text: unify(page.lines.filter((l) => l.text).map((l) => l.text).join('\n')),
   };
 }

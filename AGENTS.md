@@ -18,6 +18,7 @@ Run `npm test` before you finish. Run `npm run smoke` as well if you changed `co
 - `core/src/`: checkout parameters, webhook handling, licence keys, download tokens, receipts. Pure functions, no Cloudflare APIs.
 - `core/legal/`: document templates, the checklist, and the config they read.
 - `bin/misho.mjs`, `core/legal/disclosure.js` (the items), `pagetext.js` (HTML or text to labels and values) and `sitecheck.js` (finding the page on a site): the checker for pages Misho didn't write. `disclosure.js` and `pagetext.js` use no Node.js APIs.
+- `check/`: a static page where people paste their disclosure page. `view.js` decides what to show, `app.js` draws it. The page promises to send nothing: it loads only its own files and makes no requests.
 - `worker/src/app.js`: routes. Everything outside is passed in, so tests use an in-memory store.
 - `worker/src/storefront.js`: the product page. `worker/src/d1store.js`: the database adapter.
 - `worker/migrations/`: the database schema.
