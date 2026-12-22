@@ -1,15 +1,23 @@
 // 機械コンプライアンスチェック
-// 実在した Stripe 本番審査不備 13 パターン（2026-05 ZeroCreate 実録：規約 6 + プラポリ 4 + 特商法 3）を
-// 生成文書に対する検査として固定する。負変異テスト（test/legal.test.js）で
-// 「各パターンを欠いた文書は必ず検出される」ことを保証する = 盲採点ゲートの応用。
+// 生成した 3 文書（特商法表記・利用規約・プライバシーポリシー）に、必要な記載が揃っているかを検査する。
+// 検査項目の出典：
+//   - T1〜T6 / P1〜P5 / K1〜K3：Stripe の審査に落ちた個人開発者が、自分の文書を見直して見つけた不備の公開記録
+//     （https://zero-webcreate.com/legal-guide/）。Stripe が指摘した項目の一覧ではなく、当人の自己点検の結果
+//   - K4〜K8：特定商取引法の表示事項のうち、デジタル商品の販売で欠かせないもの
+//     （消費者庁 特定商取引法ガイド https://www.no-trouble.caa.go.jp/what/mailorder/）
+//   - K9：Stripe が特商法表記のページに求めている項目
+//     （https://support.stripe.com/questions/how-to-create-and-display-a-commerce-disclosure-page）
+//   - P6：Google アナリティクスの利用規約（第 7 条）が求める開示
+//     （https://marketingplatform.google.com/about/analytics/terms/jp/）
+// 「記載を欠いた文書は必ず検出される」ことは、項目ごとの負変異テスト（test/legal.test.js）で保証する。
 //
 // severity: major = 公開ブロック級 / minor = 改善推奨 / warn = 注意喚起
 
 import { lintSellerConfig } from '../src/checkout.js';
-import { esc } from './templates.js';
+import { disclosureModeOf, esc } from './templates.js';
 
 const CHECKS = [
-  // ---- 利用規約（実録 重大 6 件）----
+  // ---- 利用規約 ----
   {
     id: 'T1_AI_DISCLAIMER',
     target: 'terms',
@@ -56,7 +64,7 @@ const CHECKS = [
     test: (html) => /規約[^。]{0,30}変更[^。]{0,160}(日前|通知|周知)/.test(html),
     message: '規約変更時の事前通知方法・効力発生の記載がありません',
   },
-  // ---- プライバシーポリシー（実録 4 件 + 未成年 1 件）----
+  // ---- プライバシーポリシー ----
   {
     id: 'P1_AI_PROCESSING_TRANSPARENCY',
     target: 'privacy',
@@ -93,7 +101,16 @@ const CHECKS = [
     test: (html) => /(16\s*歳未満|未成年)/.test(html),
     message: '未成年者の利用についての記載がありません',
   },
-  // ---- 特商法表記（実録 3 件 + 法定省略不可項目）----
+  {
+    id: 'P6_ANALYTICS_DISCLOSURE',
+    target: 'privacy',
+    severity: 'major',
+    appliesIf: (cfg) => Boolean(cfg.analytics?.googleAnalytics),
+    test: (html) =>
+      /Google アナリティクス/.test(html) && /Cookie/.test(html) && html.includes('https://policies.google.com/technologies/partner-sites'),
+    message: 'Google アナリティクスの利用（Cookie・データの扱い）の開示がありません。Google アナリティクスの利用規約で開示が求められています',
+  },
+  // ---- 特商法表記 ----
   {
     id: 'K1_LUMP_SUM_EXPLICIT',
     target: 'tokusho',
@@ -135,7 +152,7 @@ const CHECKS = [
     target: 'tokusho',
     severity: 'major',
     test: (html, cfg) => {
-      const mode = cfg.seller?.disclosureMode;
+      const mode = disclosureModeOf(cfg.seller);
       if (mode === 'on_request') return /請求があれば遅滞なく開示/.test(html);
       if (mode === 'platform_substitute') {
         // 消費者庁Q&A Q18 の代替表示要件: 運営事業者連絡先の代替表示 + 現住所/本人電話の把握 + 確実に連絡が取れる状態 + 請求時の遅滞なき開示
@@ -163,6 +180,15 @@ const CHECKS = [
     test: (html) => /引渡時期/.test(html) || /引渡し/.test(html),
     message: '商品の引渡時期の記載がありません',
   },
+  {
+    id: 'K9_RESPONSIBLE_PERSON',
+    target: 'tokusho',
+    // 法人の通信販売では法定の表示事項。個人には法律上の義務が無いが、Stripe の案内では必須とされている
+    severity: (cfg) => (cfg.seller?.entityType === 'corporation' ? 'major' : 'minor'),
+    test: (html) => /運営統括責任者/.test(html),
+    message:
+      '運営統括責任者の記載がありません。Stripe の案内では必須で、「請求があれば開示」に置き換えられる項目（氏名・住所・電話番号）に含まれていません。載せる場合は legal.seller.responsiblePerson に設定してください（個人では本名の公開になるため、自分で判断してください）',
+  },
 ];
 
 export function runComplianceChecklist(docs, cfg) {
@@ -179,7 +205,8 @@ export function runComplianceChecklist(docs, cfg) {
       continue;
     }
     if (!check.test(html, cfg)) {
-      failures.push({ id: check.id, severity: check.severity, message: check.message });
+      const severity = typeof check.severity === 'function' ? check.severity(cfg) : check.severity;
+      failures.push({ id: check.id, severity, message: check.message });
     }
   }
   // 出品設定 lint（凍結リスク等）も統合

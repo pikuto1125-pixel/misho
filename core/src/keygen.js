@@ -12,9 +12,12 @@ export function checksumChar(s) {
   return ALPHABET[acc];
 }
 
+// 接頭辞に使えるのは、本体と同じ文字だけ（見間違えやすい I / L / O / U を除く）
+export const isValidKeyPrefix = (prefix) => typeof prefix === 'string' && /^[0-9A-HJKMNP-TV-Z]{2,8}$/.test(prefix);
+
 export function generateLicenseKey(prefix = 'KEY') {
-  if (!/^[0-9A-HJKMNP-TV-Z]{2,8}$/.test(prefix)) {
-    throw new Error(`invalid prefix: ${prefix}（Crockford Base32 文字 2-8 字）`);
+  if (!isValidKeyPrefix(prefix)) {
+    throw new Error(`invalid prefix: ${prefix}（I / L / O / U を除く半角英大文字と数字 2-8 字）`);
   }
   const bytes = crypto.randomBytes(16);
   let body = '';

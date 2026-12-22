@@ -1,8 +1,7 @@
 // MCP ツール実装（transport 非依存・テスト可能）
 // 接続先 = デプロイ済み worker の管理 API（Bearer ADMIN_TOKEN）+ ローカル config の機械チェック
 import { readFile } from 'node:fs/promises';
-import { generateLegalDocs } from '../../core/legal/templates.js';
-import { runComplianceChecklist } from '../../core/legal/checklist.js';
+import { complianceReport } from '../../core/legal/report.js';
 
 const yen = (n) => `¥${Number(n).toLocaleString('ja-JP')}`;
 
@@ -51,18 +50,11 @@ export function createMcpHandlers({ baseUrl, adminToken, configPath, fetchImpl =
     },
     {
       name: 'misho_compliance_check',
-      description: 'ローカルの config.json に対して法対応の機械チェック（特商法/規約/プラポリ + 凍結リスク lint）を実行する',
+      description: 'ローカルの config.json に対して機械チェック（特商法表記・利用規約・プライバシーポリシーの記載漏れと、決済・配信の設定ミス）を実行する',
       inputSchema: { type: 'object', properties: {} },
       async run() {
         if (!configPath) throw new Error('MISHO_CONFIG（config.json への path）が未設定です');
-        const cfg = JSON.parse(await readFile(configPath, 'utf8'));
-        if (!cfg.legal) return '⚠️ config.legal がありません。法表記なしでの販売は推奨しません。';
-        const docs = generateLegalDocs(cfg.legal);
-        const r = runComplianceChecklist(docs, cfg.legal);
-        const lines = [r.ok ? '✅ コンプライアンスチェック合格' : '🔴 不合格（major 残存・公開ブロック）', `内訳: ${r.summary}`];
-        for (const f of r.failures) lines.push(`- [${f.severity}] ${f.id}: ${f.message}`);
-        for (const f of r.configFindings) lines.push(`- [${f.severity}] ${f.id}: ${f.message}`);
-        return lines.join('\n');
+        return complianceReport(JSON.parse(await readFile(configPath, 'utf8'))).text;
       },
     },
   ];

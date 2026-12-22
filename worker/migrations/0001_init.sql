@@ -1,4 +1,4 @@
--- D1 schema v1
+-- 最初のスキーマ。v0.1 の schema.sql で作った DB にもそのまま適用できる（すべて IF NOT EXISTS）
 -- UNIQUE(session_id) が二重 webhook 防御の最終層（アプリ層 check-then-act に依存しない）
 CREATE TABLE IF NOT EXISTS orders (
   id TEXT PRIMARY KEY,

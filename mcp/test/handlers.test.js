@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile, mkdtemp, rm } from 'node:fs/promises';
+import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createMcpHandlers } from '../src/handlers.js';
@@ -86,6 +86,29 @@ test('misho_compliance_check：golden config は合格・不備 config は major
   }
 });
 
+test('misho_compliance_check：販売に使う商品と計測の設定まで検査する', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'misho-'));
+  try {
+    const path = join(dir, 'config.json');
+    const config = {
+      brandName: 'サンプル商店',
+      baseUrl: 'https://store.test',
+      descriptorSuffix: 'SAMPLE',
+      products: { kit: { name: 'キット', amountJpy: 1500.5, files: [{ id: 'pdf_main' }] } },
+      files: {},
+      storefront: { gaId: 'G-TESTID123' },
+      legal: { contactEmail: 'c@store.test', seller: { disclosureMode: 'on_request' } },
+    };
+    await writeFile(path, JSON.stringify(config), 'utf8');
+    const { content } = await createMcpHandlers({ configPath: path }).callTool('misho_compliance_check', {});
+    assert.ok(content[0].text.includes('C4_JPY_NOT_INTEGER'), content[0].text);
+    assert.ok(content[0].text.includes('C10_FILE_NOT_REGISTERED'), content[0].text);
+    assert.ok(!content[0].text.includes('P6_ANALYTICS_DISCLOSURE'), '計測の開示は自動で入る');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('MCP JSON-RPC：initialize / tools/list / tools/call / 不明 method', async () => {
   const h = createMcpHandlers({
     baseUrl: 'https://w.test',
@@ -93,7 +116,8 @@ test('MCP JSON-RPC：initialize / tools/list / tools/call / 不明 method', asyn
     fetchImpl: fakeFetch({ '/api/admin/summary': SUMMARY }),
   });
   const init = await handleRpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, h);
-  assert.equal(init.result.serverInfo.name, 'misho-mcp');
+  const { version } = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
+  assert.deepEqual(init.result.serverInfo, { name: 'misho-mcp', version });
 
   const list = await handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, h);
   assert.deepEqual(

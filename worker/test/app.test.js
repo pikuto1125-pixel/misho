@@ -2,6 +2,7 @@
 // 購入 webhook → 注文照会 → DL → 領収書 → 法表記 まで一連の実フローを Request/Response で検証
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createApp } from '../src/app.js';
 import { MemoryStore } from '../../core/src/store.js';
 import { signStripePayload } from '../../core/src/webhook.js';
@@ -127,14 +128,14 @@ test('storefront カートパネル: カート領域 + まとめ買い導線 + �
   assert.ok(h.includes('"kit"'), '価格マップに商品 id');
 });
 
-test('storefront hero: config.storefront.heroImage で hero に水墨画（A案）', async () => {
+test('storefront hero: config.storefront.heroImage で hero に画像が入る', async () => {
   const { app } = makeApp({
-    config: { ...CONFIG, storefront: { shopName: '野鍛冶（Nokaji）', heroImage: 'https://nokaji.jp/assets/forge-hero.webp' } },
+    config: { ...CONFIG, storefront: { shopName: '山の道具店', heroImage: 'https://store.test/assets/hero.webp' } },
   });
   const h = await (await app.fetch(new Request('https://store.test/'))).text();
-  assert.ok(h.includes('forge-hero'), 'hero 画像 src が入る');
+  assert.ok(h.includes('src="https://store.test/assets/hero.webp"'), 'hero 画像 src が入る');
   assert.ok(h.includes('class="art"'), 'hero に画像領域 .art');
-  assert.ok(h.includes('野鍛冶（Nokaji）'), '見出しは野鍛冶（A案・wordmark 不変）');
+  assert.ok(h.includes('山の道具店'), '見出しは shopName');
 });
 
 test('storefront /store/: basePath が checkout/legal リンクに反映される', async () => {
@@ -154,11 +155,14 @@ test('storefront 深リンク: 各 pcard に id="p-{productId}" アンカーが�
 
 test('storefront 計測: config.storefront.gaId があれば GA4 gtag が入る', async () => {
   const { app } = makeApp({
-    config: { ...CONFIG, storefront: { shopName: '野鍛冶（Nokaji）', gaId: 'G-TESTID123' } },
+    config: { ...CONFIG, storefront: { shopName: '山の道具店', gaId: 'G-TESTID123' } },
   });
   const h = await (await app.fetch(new Request('https://store.test/'))).text();
   assert.ok(h.includes('googletagmanager.com/gtag/js?id=G-TESTID123'), 'gtag ローダ src に gaId');
   assert.ok(h.includes("gtag('config', 'G-TESTID123')"), 'gtag config 呼び出し');
+  // 計測を入れたら、プライバシーポリシーの開示も同じ設定から必ず出る
+  const privacy = await (await app.fetch(new Request('https://store.test/legal/privacy'))).text();
+  assert.ok(privacy.includes('Google アナリティクス') && privacy.includes('Cookie'), '計測の開示');
 });
 
 test('storefront 計測: gaId 未設定なら gtag を挿入しない（OSS 汎用・他テナント保護）', async () => {
@@ -169,7 +173,7 @@ test('storefront 計測: gaId 未設定なら gtag を挿入しない（OSS 汎�
 
 test('/store/thanks: DL・領収書リンクに basePath が付き、実際に解決する（本番 404 回帰）', async () => {
   // 2026-06-19 実課金テストで発覚: /store/thanks の DL(/dl/..)・領収書(/receipt?..)リンクが
-  // basePath を欠落させ nokaji.jp/dl・/receipt（worker 圏外）を指して 404 になっていた回帰。
+  // basePath を欠落させ、/store の外（worker が受けない場所）を指して 404 になっていた回帰。
   const { app } = makeApp();
   await app.fetch(webhookRequest(SESSION));
 
@@ -276,6 +280,39 @@ test('署名なし・壊れ JSON も 400（fail-closed）', async () => {
   assert.equal(store.orders.size, 0);
 });
 
+test('Thin 形式の通知には 400 を返す（200 を返すと、支払い済みの注文が誰にも気付かれず消える）', async () => {
+  const { app, store } = makeApp();
+  const payload = JSON.stringify({ object: 'v2.core.event', type: 'v1.checkout.session.completed', related_object: { id: 'cs_thin' } });
+  const res = await app.fetch(
+    new Request('https://store.test/webhook/stripe', {
+      method: 'POST',
+      body: payload,
+      headers: { 'stripe-signature': signStripePayload(payload, SECRETS.stripeWebhookSecret) },
+    })
+  );
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).message, /Snapshot/);
+  assert.equal(store.orders.size, 0);
+  assert.ok(store.events.some((e) => e.type === 'thin_event_rejected'));
+});
+
+test('checkout：支払い直前の画面に、引渡時期・返品条件・特商法表記へのリンクを渡す', async () => {
+  const sent = [];
+  const fetchImpl = async (url, init) => {
+    sent.push(new URLSearchParams(init.body).get('custom_text[submit][message]'));
+    return { ok: true, json: async () => ({ url: 'https://checkout.stripe.com/c/x' }) };
+  };
+  const { app } = makeApp({ config: { ...CONFIG, baseUrl: 'https://store.test/store' }, fetchImpl });
+  for (const body of [{ productIds: ['kit'] }, { productId: 'kit' }]) {
+    await app.fetch(new Request('https://store.test/store/api/checkout', { method: 'POST', body: JSON.stringify(body) }));
+  }
+  for (const message of sent) {
+    assert.ok(message.includes('引渡時期：') && message.includes('返品・キャンセル：'));
+    assert.ok(message.includes('(https://store.test/store/legal/tokusho)'));
+  }
+  assert.equal(sent.length, 2);
+});
+
 test('checkout：mock Stripe 成功 / 不明商品 404 / Stripe エラー 502', async () => {
   const okFetch = async () => ({ ok: true, json: async () => ({ url: 'https://checkout.stripe.com/c/cs_x' }) });
   const { app } = makeApp({ fetchImpl: okFetch });
@@ -305,6 +342,55 @@ test('改竄トークン・存在しない注文・未知ルートの防御', as
   assert.equal((await app.fetch(new Request('https://store.test/api/order'))).status, 400);
   assert.equal((await app.fetch(new Request('https://store.test/nope'))).status, 404);
   assert.equal((await app.fetch(new Request('https://store.test/healthz'))).status, 200);
+});
+
+test('healthz は動いている版を返す（公開後に、どの版が動いているか確かめられる）', async () => {
+  const { app } = makeApp();
+  const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+  assert.deepEqual(await (await app.fetch(new Request('https://store.test/healthz'))).json(), { ok: true, version });
+});
+
+test('checkout：定期課金は単独の注文だけ受け付け、subscription として Stripe に渡す', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push(new URLSearchParams(init.body));
+    return { ok: true, json: async () => ({ url: 'https://checkout.stripe.com/c/x' }) };
+  };
+  const products = { ...CONFIG.products, support: { name: '月額サポート', amountJpy: 980, subscription: true, stripePriceId: 'price_s' } };
+  const legal = { ...LEGAL, subscription: { renewal: '契約は毎月自動更新されます', cancelDeadline: '次回更新日の前日まで', cancelMethod: 'メールでの連絡' } };
+  const { app } = makeApp({ config: { ...CONFIG, products, legal }, fetchImpl });
+  const post = (body) => app.fetch(new Request('https://store.test/api/checkout', { method: 'POST', body: JSON.stringify(body) }));
+
+  for (const productIds of [['support'], ['kit', 'support']]) {
+    const res = await post({ productIds });
+    assert.equal(res.status, 400);
+    assert.equal((await res.json()).error, 'subscription_not_in_cart');
+  }
+  assert.equal(calls.length, 0, '買い切りとして課金しない');
+
+  assert.equal((await post({ productId: 'support' })).status, 200);
+  assert.equal(calls[0].get('mode'), 'subscription');
+  assert.equal(calls[0].get('line_items[0][price]'), 'price_s');
+  assert.ok(calls[0].get('custom_text[submit][message]').includes('次回更新日の前日まで'), '支払い直前の画面に解約の期限を出す');
+});
+
+test('checkout：大きすぎるカートは 400・設定に無い名前は 404', async () => {
+  const products = Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`p${i}`, { name: `商品${i}`, amountJpy: 100 }]));
+  const { app } = makeApp({ config: { ...CONFIG, products }, fetchImpl: () => assert.fail('Stripe を呼ばない') });
+  const post = (body) => app.fetch(new Request('https://store.test/api/checkout', { method: 'POST', body: JSON.stringify(body) }));
+  const big = await post({ productIds: Object.keys(products) });
+  assert.equal(big.status, 400);
+  assert.equal((await big.json()).error, 'cart_too_large');
+  for (const body of [{ productId: 'constructor' }, { productIds: ['constructor'] }, {}, null]) {
+    assert.equal((await post(body)).status, 404, JSON.stringify(body));
+  }
+});
+
+test('/thanks：セッションが無いとき、送っていないメールを案内しない', async () => {
+  const { app } = makeApp();
+  const body = await (await app.fetch(new Request('https://store.test/thanks'))).text();
+  assert.ok(!body.includes('購入完了メール'));
+  assert.ok(body.includes('contact@store.test'));
 });
 
 test('admin API：token 未設定なら 404・誤 token 401・正 token でサマリと注文一覧', async () => {
@@ -347,6 +433,30 @@ test('起動時コンプライアンス gate：不備のある legal 設定で�
       }),
     /compliance gate failed/
   );
+});
+
+test('起動時 gate：実際に売る商品の設定を検査する（legal 側の写しだけを見ない）', () => {
+  const build = (products) => () =>
+    createApp({ store: new MemoryStore(), config: { ...CONFIG, products }, secrets: SECRETS, files: { get: async () => null } });
+  assert.throws(build({ kit: { name: 'キット', amountJpy: 1500.5 } }), /C4_JPY_NOT_INTEGER/);
+  assert.throws(build({ 'kit,pro': { name: 'キット', amountJpy: 1500 } }), /C6_ID_FORMAT/);
+  assert.throws(
+    () => createApp({ store: new MemoryStore(), config: { ...CONFIG, keyPrefix: 'SAMPLE' }, secrets: SECRETS, files: {} }),
+    /C12_SETTING_VALUE/,
+    '鍵の接頭辞・回数・期限も、支払いの前に検査する'
+  );
+  assert.throws(build({ sub: { name: '月額', amountJpy: 980, subscription: true, stripePriceId: 'price_s' } }), /C8_SUBSCRIPTION_TERMS/);
+});
+
+test('秘密鍵が足りない間は売らない（起動を拒否する・決済を始めさせない）', async () => {
+  const build = (secrets) => makeApp({ secrets: { ...SECRETS, ...secrets }, fetchImpl: () => assert.fail('Stripe を呼ばない') });
+  assert.throws(() => build({ downloadTokenSecret: 'short' }), /at least 16/);
+  for (const missing of [{ stripeWebhookSecret: undefined }, { stripeSecretKey: undefined }]) {
+    const { app } = build(missing);
+    const res = await app.fetch(new Request('https://store.test/api/checkout', { method: 'POST', body: JSON.stringify({ productId: 'kit' }) }));
+    assert.equal(res.status, 503);
+    assert.equal((await app.fetch(new Request('https://store.test/legal/tokusho'))).status, 200, '審査に要る法表記は表示できる');
+  }
 });
 
 test('起動時 gate（B-1 回帰）：商品があるのに legal 設定が無い config はアプリを構築できない（fail-open 封じ）', () => {

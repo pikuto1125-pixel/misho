@@ -4,7 +4,7 @@
 // 本番（index.js）は D1Store（Cloudflare D1 アダプタ）を注入する。D1Store は
 // 「MemoryStore と同一 interface」を主張するが、実 SQL に対する挙動は未検証だった。
 // 本ファイルは node:sqlite（Node 標準・依存ゼロ・実 SQLite エンジン）で D1 の最小 interface を
-// シムし、(A) MemoryStore とのパリティ (B) 本番経路のフル E2E (C) DB レベルの冪等防御
+// 再現し（support/d1.js）、(A) MemoryStore とのパリティ (B) 本番経路のフル E2E (C) DB レベルの冪等防御
 // (D) 条件付き減算の RMW race 防御 を実 SQL で実証する。
 //
 // 忠実性の範囲：D1 も SQLite ベースのため prepare/bind/run/first/all と meta.changes、
@@ -12,45 +12,11 @@
 // 型強制やエラー文言の微差は対象外（それは本番テストキー環境のフル E2E で別途実証済み）。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+import { makeD1 } from './support/d1.js';
 import { D1Store } from '../src/d1store.js';
 import { MemoryStore } from '../../core/src/store.js';
 import { createApp } from '../src/app.js';
 import { signStripePayload } from '../../core/src/webhook.js';
-
-const SCHEMA = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8');
-
-// Cloudflare D1Database の最小 interface（prepare → bind → run/first/all）を node:sqlite で再現。
-function makeD1() {
-  const db = new DatabaseSync(':memory:');
-  db.exec(SCHEMA);
-  const d1 = {
-    prepare(sql) {
-      return {
-        params: [],
-        bind(...args) {
-          this.params = args;
-          return this;
-        },
-        async run() {
-          const r = db.prepare(sql).run(...this.params);
-          // D1 の meta.changes 互換（node:sqlite は changes/lastInsertRowid を返す）
-          return { success: true, meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid ?? 0) } };
-        },
-        async first(col) {
-          const row = db.prepare(sql).get(...this.params);
-          if (row == null) return null;
-          return col == null ? row : row[col];
-        },
-        async all() {
-          return { results: db.prepare(sql).all(...this.params) };
-        },
-      };
-    },
-  };
-  return { db, d1 };
-}
 
 // ---- app.test.js と同等のフィクスチャ（テスト独立性のためローカル定義）----
 const SECRETS = {
@@ -319,4 +285,33 @@ test('D-rmw: remaining=1 への consume 連打で成功は 1 回のみ・DB の 
   for (let i = 1; i < 5; i++) assert.equal(results[i].reason, 'exhausted');
   // UPDATE ... WHERE remaining > 0 により remaining は 0 で底打ち（負にならない）
   assert.equal(db.prepare('SELECT remaining FROM downloads WHERE order_id=?1 AND file_id=?2').get('ord_a', 'pdf_main').remaining, 0);
+});
+
+// ============ Part E: 途中で失敗した注文の復旧（Stripe の再送） ============
+
+test('E-recovery: 支払い後に D1 が一度失敗しても、Stripe の再送で鍵とダウンロードが揃う', async (t) => {
+  const { db, d1 } = makeD1();
+  t.after(() => db.close());
+  let failed = false;
+  const flaky = {
+    prepare(sql) {
+      if (!failed && sql.includes('INTO downloads')) {
+        failed = true;
+        throw new Error('D1_ERROR: transient');
+      }
+      return d1.prepare(sql);
+    },
+  };
+  const app = createApp({ store: new D1Store(flaky), config: CONFIG, secrets: SECRETS, files: makeFiles() });
+
+  const session = { ...SESSION, id: 'cs_recover', metadata: { productIds: 'kit', productId: 'kit' } };
+  assert.equal((await app.fetch(webhookRequest(session))).status, 500, '失敗は 500 で返し、Stripe に再送させる');
+  const retry = await app.fetch(webhookRequest(session));
+  assert.equal(retry.status, 200);
+  assert.equal((await retry.json()).duplicate, true);
+
+  const order = await (await app.fetch(new Request('https://store.test/api/order?session_id=cs_recover'))).json();
+  assert.match(order.licenseKey, /^PACK-/);
+  assert.equal((await app.fetch(new Request(`https://store.test${order.downloads[0].path}`))).status, 200);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM orders').get().n, 1);
 });

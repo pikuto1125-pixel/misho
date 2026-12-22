@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { splitTaxIncluded, buildReceipt, validateReceipt, renderReceiptHtml } from '../src/receipt.js';
+import { splitTaxIncluded, buildReceipt, buildReceiptItems, validateReceipt, renderReceiptHtml } from '../src/receipt.js';
 
 const seller = {
   brandName: 'AI Hack Lab',
@@ -91,4 +91,27 @@ test('HTML 出力：エスケープ・登録番号表示・税内訳を含む', 
   assert.ok(html.includes('¥1,364'));
   assert.ok(html.includes('¥136'));
   assert.ok(!/background-clip/.test(html)); // PDF 印刷で文字が消える既知地雷の不使用を固定
+});
+
+test('取引年月日は購入日で固定される（後日開いても変わらない・日本時間）', () => {
+  const paidAt = Date.UTC(2026, 5, 18, 15, 30); // 日本時間では 2026-06-19 00:30
+  const opened = Date.UTC(2026, 5, 29);
+  const single = buildReceipt({ order: { ...order, paidAt }, product, seller, now: opened });
+  const cart = buildReceiptItems({ order: { ...order, paidAt }, items: [{ name: 'A', amountJpy: 1500 }], seller, now: opened });
+  assert.equal(single.issuedAt, '2026-06-19');
+  assert.equal(cart.issuedAt, '2026-06-19');
+  assert.ok(renderReceiptHtml(single).includes('取引年月日: 2026-06-19'));
+});
+
+test('複数商品の明細：合計と一致するときだけ商品ごとの金額を載せる', () => {
+  const o = { amountTotal: 3500, email: 'buyer@example.com' };
+  const match = buildReceiptItems({ order: o, items: [{ name: 'A', amountJpy: 1500 }, { name: 'B', amountJpy: 2000 }], seller });
+  assert.deepEqual(match.lines.map((l) => l.amountIncluded), [1500, 2000]);
+
+  const mismatch = buildReceiptItems({ order: o, items: [{ name: 'A', amountJpy: 1500 }, { name: 'B', amountJpy: 9900 }], seller });
+  assert.deepEqual(mismatch.lines.map((l) => l.amountIncluded), [null, null]);
+  assert.equal(validateReceipt(mismatch).ok, true, '税率ごとの合計があれば適格請求書の要件は満たす');
+  const html = renderReceiptHtml(mismatch);
+  assert.ok(html.includes('¥3,500'));
+  assert.ok(!html.includes('9,900'));
 });

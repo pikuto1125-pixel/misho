@@ -1,14 +1,18 @@
 // HTTP ルーター（runtime 非依存・DI 設計）
 // 本番は Cloudflare Workers（index.js が D1/R2 を注入）、テストは MemoryStore + Map を注入。
-// 起動時 gate：legal 設定がある場合、コンプライアンス機械チェックの major 残存で構築自体を拒否する
-// （「不備のある法表記ページを配信できない」を構造で保証）。
+// 起動時 gate：コンプライアンス機械チェックの major が残っていれば、構築自体を拒否する
+// （「不備のある法表記・売れない設定のまま店を開けない」を構造で保証）。
 import { verifyStripeSignature, handleStripeEvent } from '../../core/src/webhook.js';
-import { buildCheckoutSessionParams, buildCartCheckoutSessionParams } from '../../core/src/checkout.js';
+import { buildCheckoutSessionParams, buildCartCheckoutSessionParams, cartProblem } from '../../core/src/checkout.js';
 import { stripeCreateCheckoutSession } from '../../core/src/stripeform.js';
 import { signDownloadToken, verifyDownloadToken } from '../../core/src/token.js';
 import { buildReceipt, buildReceiptItems, renderReceiptHtml } from '../../core/src/receipt.js';
-import { generateLegalDocs } from '../../core/legal/templates.js';
+import { findProduct, itemAmounts } from '../../core/src/products.js';
+import { VERSION } from '../../core/src/version.js';
+import { confirmationText, generateLegalDocs } from '../../core/legal/templates.js';
 import { runComplianceChecklist } from '../../core/legal/checklist.js';
+import { legalConfigFrom } from '../../core/legal/config.js';
+import { renderStorefront } from './storefront.js';
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
@@ -26,16 +30,19 @@ function safeEqual(a, b) {
 }
 
 export function createApp({ store, config, secrets, files, fetchImpl = fetch, now = () => Date.now() }) {
+  // 短い秘密鍵は、購入後の画面でダウンロードリンクを作る時に初めて失敗する。ここで止める
   if (!secrets?.downloadTokenSecret) throw new Error('secrets.downloadTokenSecret required');
+  if (secrets.downloadTokenSecret.length < 16) throw new Error('secrets.downloadTokenSecret must be at least 16 characters');
 
   // 公開ブロック gate：商品を売るなら legal 文書は必須・major 0 でなければアプリを起動させない。
   // legal を書き忘れた／消した config が「特商法ページ無しで販売可能」になる fail-open を構造で塞ぐ
   // （特商法表記の不掲示は Stripe 禁止業種＝凍結トリガであり、本プロジェクトの凍結回避 moat を裏口で無効化するため）。
   const hasSellableProducts = config.products && Object.keys(config.products).length > 0;
+  const legalConfig = legalConfigFrom(config);
   let legalDocs = null;
-  if (config.legal) {
-    legalDocs = generateLegalDocs(config.legal);
-    const check = runComplianceChecklist(legalDocs, config.legal);
+  if (legalConfig) {
+    legalDocs = generateLegalDocs(legalConfig);
+    const check = runComplianceChecklist(legalDocs, legalConfig);
     if (!check.ok) {
       const majors = [...check.failures, ...check.configFindings].filter((f) => f.severity === 'major');
       throw new Error(`compliance gate failed: ${majors.map((f) => f.id).join(', ')}`);
@@ -44,7 +51,13 @@ export function createApp({ store, config, secrets, files, fetchImpl = fetch, no
     throw new Error('config.legal required: 販売商品があるのに特商法/利用規約/プライバシーポリシー設定がありません（特商法表記の不掲示は Stripe 禁止業種・凍結リスク・fail-open 封じ）');
   }
 
+  // 支払い直前の画面に出す販売条件（特商法の最終確認画面の表示）
+  const notice = (subscription = false) =>
+    legalConfig ? confirmationText(legalConfig, { subscription, legalUrl: `${config.baseUrl}/legal/tokusho` }) : undefined;
+
   async function routeCheckout(request) {
+    // 支払い通知を検証できない間は売らない（代金だけ受け取り、商品を渡せない状態を作らない）
+    if (!secrets.stripeSecretKey || !secrets.stripeWebhookSecret) return json({ error: 'store_not_ready' }, 503);
     let body;
     try {
       body = await request.json();
@@ -57,19 +70,25 @@ export function createApp({ store, config, secrets, files, fetchImpl = fetch, no
       if (ids.length === 0) return json({ error: 'empty_cart' }, 400);
       const items = [];
       for (const id of ids) {
-        const p = config.products?.[id];
+        const p = findProduct(config, id);
         if (!p) return json({ error: 'unknown_product', productId: id }, 404); // 1 つでも未知なら作らない
-        items.push({ id, ...p });
+        items.push({ ...p, id });
       }
-      const params = buildCartCheckoutSessionParams({ items, config });
+      const problem = cartProblem(items);
+      if (problem) return json({ error: problem }, 400);
+      const params = buildCartCheckoutSessionParams({ items, config, notice: notice() });
       const r = await stripeCreateCheckoutSession({ params, secretKey: secrets.stripeSecretKey, fetchImpl });
       if (!r.ok) return json({ error: 'stripe_error', detail: r.error }, 502);
       return json({ url: r.session.url });
     }
 
-    const product = config.products?.[body?.productId];
+    const product = findProduct(config, body?.productId);
     if (!product) return json({ error: 'unknown_product' }, 404);
-    const params = buildCheckoutSessionParams({ product: { id: body.productId, ...product }, config });
+    const params = buildCheckoutSessionParams({
+      product: { ...product, id: body.productId },
+      config,
+      notice: notice(product.subscription),
+    });
     const r = await stripeCreateCheckoutSession({ params, secretKey: secrets.stripeSecretKey, fetchImpl });
     if (!r.ok) return json({ error: 'stripe_error', detail: r.error }, 502);
     return json({ url: r.session.url });
@@ -87,6 +106,11 @@ export function createApp({ store, config, secrets, files, fetchImpl = fetch, no
       return json({ error: 'invalid_payload' }, 400);
     }
     const result = await handleStripeEvent(event, { store, config, now: now() });
+    if (result.reason === 'thin_event') {
+      // 失敗として返し、Stripe の画面と通知メールで気付けるようにする
+      await store.appendEvent({ type: 'thin_event_rejected' });
+      return json({ error: 'thin_event_unsupported', message: 'Stripe の送信先（Webhook）を Snapshot 形式で作り直してください' }, 400);
+    }
     return json({ received: true, ...summarize(result) });
   }
 
@@ -113,14 +137,14 @@ export function createApp({ store, config, secrets, files, fetchImpl = fetch, no
     const items = (await store.getOrderItems?.(order.id)) ?? [];
     let entries;
     if (items.length > 0) {
-      entries = items.map((it) => ({ productId: it.productId, licenseKey: it.licenseKey ?? null }));
+      entries = items.map((it) => ({ productId: it.productId, licenseKey: it.licenseKey ?? null, name: it.productName }));
     } else {
       const license = await store.getLicenseByOrder(order.id);
       entries = [{ productId: order.productId, licenseKey: license?.key ?? null }];
     }
 
     const products = entries.map((e) => {
-      const product = config.products?.[e.productId] ?? {};
+      const product = findProduct(config, e.productId) ?? {};
       const downloads = expired
         ? []
         : (product.files ?? []).map((f) => ({
@@ -131,7 +155,7 @@ export function createApp({ store, config, secrets, files, fetchImpl = fetch, no
       const fullKey = e.licenseKey;
       return {
         productId: e.productId,
-        productName: product.name ?? e.productId,
+        productName: e.name ?? product.name ?? e.productId,
         licenseKey: fullKey == null ? null : expired ? maskLicenseKey(fullKey) : fullKey,
         licenseKeyMasked: expired && fullKey != null,
         downloads,
@@ -171,16 +195,19 @@ h1{font-size:1.3rem}.key{font-size:1.05rem;background:#f5f5f5;border:1px solid #
 a.btn{display:inline-block;background:#2b6cb0;color:#fff;text-decoration:none;border-radius:6px;padding:.6rem 1.1rem;margin:.3rem 0}
 .note{color:#666;font-size:.85rem}</style></head><body>${body}</body></html>`;
 
+  const contact = config.legal?.contactEmail ? `<p class="note">お困りの際: ${esc(config.legal.contactEmail)}</p>` : '';
+
   async function routeThanks(url, basePath = '') {
     const sessionId = url.searchParams.get('session_id');
-    if (!sessionId) return html(page('エラー', '<h1>セッションが見つかりません</h1><p class="note">購入完了メール記載のリンクからやり直してください。</p>'), 400);
+    if (!sessionId) {
+      return html(page('エラー', `<h1>注文を特定できません</h1><p class="note">決済後に表示されたページを、ブラウザの履歴から開き直してください。</p>${contact}`), 400);
+    }
     const view = await buildOrderView(sessionId, basePath);
     if (!view) {
       // Stripe の redirect が webhook より先に着く race → 自動リロードで吸収（404 にしない）
       return html(page('決済を確認しています', '<h1>決済を確認しています…</h1><p>このページは数秒ごとに自動更新されます。そのままお待ちください。</p>', '<meta http-equiv="refresh" content="3">'));
     }
     const ttlH = Math.round((config.downloadTtlMs ?? DEFAULT_DOWNLOAD_TTL_MS) / 3600000);
-    const contact = config.legal?.contactEmail ? `<p class="note">お困りの際: ${esc(config.legal.contactEmail)}</p>` : '';
     if (view.expired) {
       const blocks = view.products
         .map((p) => `<p>${esc(p.productName)}</p>
@@ -211,203 +238,6 @@ ${contact}`;
 
   function routeCancel() {
     return html(page('決済はキャンセルされました', `<h1>決済はキャンセルされました</h1><p>請求は発生していません。このページは閉じて構いません。</p>`));
-  }
-
-  // ---- storefront（/store/ 商品ページ・買い物導線の入口。config.products 駆動・basePath 対応）----
-  function routeStorefront(basePath) {
-    const sf = config.storefront ?? {};
-    const shop = esc(sf.shopName ?? config.brandName ?? 'STORE');
-    const tagline = sf.tagline ? esc(sf.tagline) : '';
-    const robots = sf.noindex ? '<meta name="robots" content="noindex">' : '';
-    const heroImg = sf.heroImage ? esc(sf.heroImage) : '';
-    // GA4 計測（config 駆動・gaId があれば挿入＝OSS 汎用性維持。値は GA ID 形式 [A-Za-z0-9_-] に限定して script へ安全に埋め込む）
-    const gaId = sf.gaId ? String(sf.gaId).replace(/[^A-Za-z0-9_-]/g, '') : '';
-    const ga = gaId ? `<script async src="https://www.googletagmanager.com/gtag/js?id=${gaId}"></script>\n<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config', '${gaId}');</script>` : '';
-    // カート合計計算用の価格マップ（</script> 混入を無害化して script に埋め込む）
-    const productsJs = JSON.stringify(
-      Object.fromEntries(
-        Object.entries(config.products ?? {}).map(([id, p]) => [id, { name: p.name, price: Number.isInteger(p.amountJpy) ? p.amountJpy : null }])
-      )
-    ).replace(/</g, '\\u003c');
-    const cards = Object.entries(config.products ?? {}).map(([id, p]) => {
-      const price = Number.isInteger(p.amountJpy) ? '¥' + p.amountJpy.toLocaleString('ja-JP') : '—';
-      const tag = p.tagline ? `<p class="ptag">${esc(p.tagline)}</p>` : '';
-      const bullets = Array.isArray(p.bullets) && p.bullets.length
-        ? `<ul class="bul">${p.bullets.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>` : '';
-      return `<article class="pcard" id="p-${esc(id)}">
-<div class="pcover"><span class="pcover-rule"></span><span class="pcover-title mincho">${esc(p.name)}</span><span class="pcover-brand">misho</span></div>
-<div class="pbody"><h2 class="pname mincho">${esc(p.name)}</h2>${tag}${bullets}
-<div class="buyrow"><span class="price mincho">${price}<small>買い切り・税込</small></span>
-<span class="btns"><button class="btn ghost" type="button" onclick="addToCart('${esc(id)}',this)">カートに入れる</button><button class="btn" type="button" onclick="buy('${esc(id)}',this)">今すぐ購入</button></span></div></div></article>`;
-    }).join('\n');
-    const testBanner = sf.testMode
-      ? `<div class="test">現在テスト環境です。テスト用カードでのみ動作し、実際の課金は発生しません。正式販売は準備中です。</div>` : '';
-    const contact = config.legal?.contactEmail ? esc(config.legal.contactEmail) : '';
-    const spark = `<svg viewBox="0 0 48 48" width="30" height="30" style="flex:none"><g stroke="#b4502a" stroke-width="1.4" stroke-linecap="round"><line x1="24" y1="21" x2="24" y2="9"/><line x1="24" y1="21" x2="24" y2="12" transform="rotate(45 24 24)"/><line x1="24" y1="21" x2="24" y2="9" transform="rotate(90 24 24)"/><line x1="24" y1="21" x2="24" y2="12" transform="rotate(135 24 24)"/><line x1="24" y1="21" x2="24" y2="9" transform="rotate(180 24 24)"/><line x1="24" y1="21" x2="24" y2="12" transform="rotate(225 24 24)"/><line x1="24" y1="21" x2="24" y2="9" transform="rotate(270 24 24)"/><line x1="24" y1="21" x2="24" y2="12" transform="rotate(315 24 24)"/></g></svg>`;
-    const body = `<!doctype html><html lang="ja"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">${robots}${ga}
-<title>${shop}｜直販ストア</title>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet"><style>
-:root{--ink:#241f1a;--ink2:#4a443c;--shu:#b4502a;--shu-deep:#8f3c1f;--washi:#faf7f2;--washi2:#f1eade;--card:#fdfbf6;--line:#e7e1d4;--line2:#ddd5c7;--muted:#6b635a;--faint:#8a8175}
-*{box-sizing:border-box;margin:0;padding:0}
-body{background:var(--washi);color:var(--ink);font-family:'Noto Sans JP','Hiragino Kaku Gothic ProN','Yu Gothic',system-ui,sans-serif;line-height:1.85}
-a{color:inherit;text-decoration:none}
-.mincho{font-family:'Shippori Mincho','Yu Mincho',serif}
-.wrap{max-width:1080px;margin:0 auto;padding:0 32px}
-header.site{border-bottom:1px solid var(--line)}
-header.site .row{display:flex;align-items:center;justify-content:space-between;padding:22px 0}
-.brand{display:flex;align-items:center;gap:11px}
-.brand .lk{display:flex;flex-direction:column;line-height:1.05}
-.brand .ja{font-family:'Shippori Mincho',serif;font-weight:600;font-size:18px;letter-spacing:.28em}
-.brand .en{font-size:10px;letter-spacing:.4em;color:var(--faint);margin-top:2px}
-header.site .back{font-size:13px;color:var(--muted)}
-header.site .back:hover{color:var(--shu)}
-.hero{background:var(--washi2);border-bottom:1px solid var(--line)}
-.hero .in{padding:50px 0 46px;max-width:680px}
-.hero h1{font-family:'Shippori Mincho',serif;font-weight:700;font-size:54px;letter-spacing:.02em;color:var(--ink);line-height:1}
-.hero .sub{font-family:'Shippori Mincho',serif;font-size:19px;letter-spacing:.06em;margin-top:14px;color:var(--ink2)}
-.hero .rule{width:42px;height:2px;background:var(--shu);margin:24px 0}
-.hero .tagq{font-family:'Shippori Mincho',serif;font-size:22px;letter-spacing:.06em;color:var(--ink);margin-bottom:14px}
-.hero p.lead{font-size:14px;color:var(--muted);line-height:1.9}
-main{padding:50px 0 64px}
-.test{background:#fff7ed;border:1px solid #f0c9a8;color:#9a4a1f;border-radius:10px;padding:.8rem 1.1rem;margin-bottom:26px;font-size:.9rem}
-.layout{display:grid;grid-template-columns:1fr 300px;gap:40px;align-items:start}
-.sec-h{display:flex;align-items:flex-end;gap:16px;margin-bottom:24px}
-.sec-h h2{font-family:'Shippori Mincho',serif;font-weight:700;font-size:28px;letter-spacing:.16em}
-.sec-h .ln{flex:1;height:1px;background:var(--line);margin-bottom:8px}
-.pcard{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:24px;display:grid;grid-template-columns:140px 1fr;gap:24px;margin-bottom:20px;align-items:center}
-.pcover{height:178px;background:#f4eee1;border:1px solid var(--line2);border-radius:3px;box-shadow:0 1px 4px rgba(60,48,30,.08);padding:18px 16px;display:flex;flex-direction:column}
-.pcover-rule{width:22px;height:2px;background:var(--ink);margin-bottom:14px}
-.pcover-title{font-size:15px;line-height:1.4;letter-spacing:.04em;color:var(--ink)}
-.pcover-brand{margin-top:auto;font-size:9px;letter-spacing:.3em;color:var(--faint)}
-.pname{font-size:21px;letter-spacing:.04em;color:var(--ink);margin-bottom:10px}
-.ptag{font-size:13.5px;color:var(--muted);line-height:1.8;margin-bottom:12px}
-.bul{margin:0 0 16px;padding-left:1.1rem;font-size:13px;color:var(--ink2)}.bul li{margin:.3rem 0;line-height:1.7}
-.buyrow{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap}
-.price{font-size:26px;color:var(--ink);font-weight:700}.price small{display:block;font-size:.7rem;color:var(--faint);font-weight:400;letter-spacing:.04em}
-.btn{display:inline-flex;align-items:center;gap:9px;background:var(--shu);color:#fff;border:0;border-radius:4px;padding:13px 26px;font-size:14px;font-weight:600;cursor:pointer;transition:background .2s}
-.btn:hover{background:var(--shu-deep)}
-.btn:disabled{opacity:.6;cursor:default}
-.flow{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:26px}
-.flow h3{font-family:'Shippori Mincho',serif;font-size:20px;letter-spacing:.16em;margin-bottom:22px}
-.step{display:flex;gap:15px;align-items:flex-start}
-.step .n{flex:none;width:24px;height:24px;border-radius:50%;background:var(--shu);color:#fff;font-size:12px;display:flex;align-items:center;justify-content:center}
-.step .st{font-family:'Shippori Mincho',serif;font-size:15px;margin-bottom:4px}
-.step .sd{font-size:12px;color:var(--muted);line-height:1.7}
-.flow .arr{height:16px;margin-left:11px;color:#c9c0af;font-size:12px}
-.flow .note{font-size:11px;color:var(--faint);line-height:1.8;margin-top:22px;border-top:1px solid var(--line);padding-top:16px}
-.trust{border-top:1px solid var(--line);background:var(--washi2)}
-.trust .in{display:grid;grid-template-columns:1fr 1fr 1fr;gap:44px;padding:42px 0}
-.trust .col{display:flex;gap:16px}
-.trust .col svg{flex:none}
-.trust h4{font-family:'Shippori Mincho',serif;font-size:15px;margin-bottom:9px}
-.trust p{font-size:12px;color:var(--muted);line-height:1.8;margin-bottom:12px}
-.trust a{font-size:12.5px;color:var(--shu)}
-footer.site{border-top:1px solid #e2dccf;background:#efeae0}
-footer.site .row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;padding:34px 0}
-footer.site .links a{font-size:12.5px;color:var(--muted)}
-footer.site .links a:hover{color:var(--shu)}
-footer.site .meta{font-size:11.5px;color:var(--faint);text-align:right;line-height:1.7}
-.hero .in.has-art{display:grid;grid-template-columns:1fr 420px;gap:48px;align-items:center;max-width:1080px;padding:54px 32px 50px}
-.hero .art img{width:100%;height:auto;display:block;border:1px solid var(--line);border-radius:6px;box-shadow:0 8px 26px rgba(60,48,30,.12)}
-.btns{display:flex;gap:10px;flex-wrap:wrap}
-.btn.ghost{background:transparent;color:var(--shu);border:1px solid var(--shu)}
-.btn.ghost:hover{background:#f6ece6}
-.cartbox{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:22px;margin-bottom:20px}
-.cartbox h3{font-family:'Shippori Mincho',serif;font-size:18px;letter-spacing:.12em;margin-bottom:14px}
-.cartbox .empty{font-size:12.5px;color:var(--muted);line-height:1.8}
-.cart-row{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:8px 0;border-bottom:1px dashed var(--line)}
-.cart-row button{background:none;border:0;color:var(--faint);cursor:pointer;font-size:11px;padding:0 2px}
-.cart-row button:hover{color:var(--shu)}
-.cart-total{font-size:13px;color:var(--muted);margin:14px 0 12px;text-align:right}
-.cart-total span{font-size:21px;font-weight:700;color:var(--ink);margin-left:6px}
-@media(max-width:820px){.hero .in{grid-template-columns:1fr}.hero .in.has-art{grid-template-columns:1fr}.hero .art{display:none}.hero h1{font-size:42px}.layout{grid-template-columns:1fr}.trust .in{grid-template-columns:1fr;gap:24px}.pcard{grid-template-columns:1fr}.pcover{height:auto;flex-direction:row;align-items:center;gap:12px}.pcover-rule{margin-bottom:0}.pcover-brand{margin-top:0;margin-left:auto}}
-</style></head><body>
-<header class="site"><div class="wrap row">
-<a class="brand" href="https://nokaji.jp/">${spark}<span class="lk"><span class="ja">野鍛冶</span><span class="en">NOKAJI</span></span></a>
-<a class="back" href="https://nokaji.jp/">野鍛冶トップ →</a>
-</div></header>
-<section class="hero"><div class="wrap in${heroImg ? ' has-art' : ''}">
-<div class="txt"><h1 class="mincho">${shop}</h1>${tagline ? `<p class="sub">${tagline}</p>` : ''}<div class="rule"></div>
-<p class="tagq">個人の仕事道具を、打って渡す。</p>
-<p class="lead">個人で開発し、届けるあなたのための、すぐに使える道具たち。<br>すべてダウンロードで、決済後すぐにご利用いただけます。</p></div>
-${heroImg ? `<div class="art"><img src="${heroImg}" alt="金床と火花の水墨画" loading="eager" width="860" height="484"></div>` : ''}
-</div></section>
-<main><div class="wrap">
-${testBanner}
-<div class="layout">
-<div>
-<div class="sec-h"><h2 class="mincho">商品一覧</h2><span class="ln"></span></div>
-${cards || '<p style="color:var(--muted)">現在ご案内できる商品はありません。</p>'}
-<p style="color:var(--faint);font-size:.82rem;margin-top:4px">購入後、ダウンロード用のリンクとライセンスキーをお渡しします。ダウンロードには有効期限があります。</p>
-</div>
-<aside class="rightcol">
-<div id="cart" class="cartbox">
-<h3 class="mincho">カート</h3>
-<div id="cart-body"><p class="empty">「カートに入れる」で商品を追加すると、まとめて購入できます。</p></div>
-<div id="cart-foot" hidden><div class="cart-total">合計 <span id="cart-total">¥0</span></div>
-<button class="btn" type="button" onclick="checkoutCart(this)">まとめて購入</button></div>
-</div>
-<div class="flow">
-<h3 class="mincho">ご購入の流れ</h3>
-<div class="step"><span class="n">1</span><div><div class="st">商品を選ぶ</div><div class="sd">「カートに入れる」または「今すぐ購入」を押します。</div></div></div>
-<div class="arr">↓</div>
-<div class="step"><span class="n">2</span><div><div class="st">お支払い</div><div class="sd">Stripe の安全な決済画面でまとめてお支払いいただきます。</div></div></div>
-<div class="arr">↓</div>
-<div class="step"><span class="n">3</span><div><div class="st">ダウンロード</div><div class="sd">決済完了後、購入した商品をすぐにダウンロードできます。</div></div></div>
-<p class="note">※ ダウンロード商品のため、物理的な配送はありません。</p>
-</div>
-</aside>
-</div></div></main>
-<section class="trust"><div class="wrap in">
-<div class="col"><svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="#5a5247" stroke-width="1.3"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="15.5" x2="15" y2="15.5"/></svg><div><h4 class="mincho">特商法表記</h4><p>事業者情報・返品条件などを明記しています。</p><a href="${basePath}/legal/tokusho">特商法表記を見る →</a></div></div>
-<div class="col"><svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="#5a5247" stroke-width="1.3"><path d="M5 3h11l3 3v15H5z"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="12.5" x2="16" y2="12.5"/><path d="M11 17l1.5 1.5L16 15"/></svg><div><h4 class="mincho">適格請求書（インボイス）対応</h4><p>適格請求書の発行に対応しています。</p><a href="${basePath}/legal/terms">利用規約を見る →</a></div></div>
-<div class="col"><svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="#5a5247" stroke-width="1.3"><rect x="5" y="10" width="14" height="10" rx="1.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15" r="1.3"/></svg><div><h4 class="mincho">安全な決済</h4><p>クレジットカード決済は Stripe を利用し、安全に処理されます。</p><a href="${basePath}/legal/privacy">プライバシーポリシー →</a></div></div>
-</div></section>
-<footer class="site"><div class="wrap row">
-<a class="brand" href="https://nokaji.jp/">${spark}<span class="lk"><span class="ja" style="font-size:16px">野鍛冶</span><span class="en" style="font-size:9px">NOKAJI</span></span></a>
-<div class="meta"><div class="links"><a href="${basePath}/legal/tokusho">特定商取引法に基づく表記</a>・<a href="${basePath}/legal/terms">利用規約</a>・<a href="${basePath}/legal/privacy">プライバシーポリシー</a></div>
-${contact ? `<div>お問い合わせ: ${contact}</div>` : ''}
-<div>決済は Stripe を利用します。 © 2026 nokaji.jp</div></div>
-</div></footer>
-<script>
-var BASE=${JSON.stringify(basePath)};
-var PRODUCTS=${productsJs};
-var CART_KEY='misho_cart';
-function getCart(){try{return (JSON.parse(localStorage.getItem(CART_KEY))||[]).filter(function(id){return PRODUCTS[id]})}catch(e){return[]}}
-function setCart(a){try{localStorage.setItem(CART_KEY,JSON.stringify(a))}catch(e){}renderCart();}
-function addToCart(id){var c=getCart();if(c.indexOf(id)<0)c.push(id);setCart(c);}
-function removeFromCart(id){setCart(getCart().filter(function(x){return x!==id}));}
-function yen(n){return '¥'+Number(n||0).toLocaleString('ja-JP');}
-function escH(s){return String(s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
-function renderCart(){
-  var c=getCart();var body=document.getElementById('cart-body');var foot=document.getElementById('cart-foot');
-  if(!body)return;
-  if(c.length===0){body.innerHTML='<p class="empty">「カートに入れる」で商品を追加すると、まとめて購入できます。</p>';if(foot)foot.hidden=true;return;}
-  var total=0;var rows='';
-  c.forEach(function(id){var p=PRODUCTS[id];if(!p)return;total+=p.price||0;
-    rows+='<div class="cart-row"><span>'+escH(p.name)+'</span><span>'+yen(p.price)+' <button type="button" onclick="removeFromCart(\\''+id+'\\')">取消</button></span></div>';});
-  body.innerHTML=rows;
-  var tt=document.getElementById('cart-total');if(tt)tt.textContent=yen(total);
-  if(foot)foot.hidden=false;
-}
-async function postCheckout(payload,btn){
-  var t=btn?btn.textContent:'';if(btn){btn.disabled=true;btn.textContent='処理中…';}
-  try{
-    var r=await fetch(BASE+'/api/checkout',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
-    var d=await r.json();
-    if(d&&d.url){location.href=d.url;return;}
-    alert('決済の開始に失敗しました。時間をおいて再度お試しください。');
-  }catch(e){alert('通信エラーが発生しました。');}
-  if(btn){btn.disabled=false;btn.textContent=t;}
-}
-function buy(id,btn){return postCheckout({productIds:[id]},btn);}
-function checkoutCart(btn){var c=getCart();if(c.length===0){alert('カートが空です。商品を追加してください。');return;}return postCheckout({productIds:c},btn);}
-document.addEventListener('DOMContentLoaded',renderCart);
-</script>
-</body></html>`;
-    return html(body);
   }
 
   async function routeDownload(token) {
@@ -444,17 +274,15 @@ document.addEventListener('DOMContentLoaded',renderCart);
     const seller = { brandName: config.legal?.brandName ?? config.brandName ?? 'STORE', ...(config.legal?.seller ?? {}) };
     const items = (await store.getOrderItems?.(order.id)) ?? [];
     if (items.length > 0) {
-      // カート：商品ごとに明細（金額は config 価格・合計は order.amountTotal で税計算）
+      // カート：商品ごとに明細。購入時の控えを使い、控えが無い過去の注文だけ設定の値で補う
       const lineItems = items.map((it) => {
-        const p = config.products?.[it.productId] ?? { name: it.productId };
-        return { name: p.name ?? it.productId, amountJpy: p.amountJpy ?? 0 };
+        const p = findProduct(config, it.productId);
+        return { name: it.productName ?? p?.name ?? it.productId, amountJpy: it.amount ?? p?.amountJpy };
       });
-      const receipt = buildReceiptItems({ order, items: lineItems, seller, now: now() });
-      return html(renderReceiptHtml(receipt));
+      return html(renderReceiptHtml(buildReceiptItems({ order, items: lineItems, seller, now: now() })));
     }
-    const product = config.products?.[order.productId] ?? { name: order.productId };
-    const receipt = buildReceipt({ order, product, seller, now: now() });
-    return html(renderReceiptHtml(receipt));
+    const product = findProduct(config, order.productId) ?? { name: order.productId };
+    return html(renderReceiptHtml(buildReceipt({ order, product, seller, now: now() })));
   }
 
   // ---- 管理 API（MCP の土台）。adminToken 未設定なら存在ごと無効（安全側デフォルト）----
@@ -472,13 +300,13 @@ document.addEventListener('DOMContentLoaded',renderCart);
     let revenue = 0;
     for (const o of orders) {
       revenue += o.amountTotal; // 注文総額（カートは 1 注文の合計）
-      const items = (await store.getOrderItems?.(o.id)) ?? [];
-      const ids = items.length ? items.map((i) => i.productId) : [o.productId];
-      for (const pid of ids) {
-        byProduct[pid] ??= { count: 0, revenue: 0, name: config.products?.[pid]?.name ?? pid };
-        byProduct[pid].count += 1;
-        // 商品別売上は config 価格で按分（カート時の合計按分・単一商品では総額と一致）
-        byProduct[pid].revenue += ids.length === 1 ? o.amountTotal : (config.products?.[pid]?.amountJpy ?? 0);
+      const saved = (await store.getOrderItems?.(o.id)) ?? [];
+      const items = saved.length ? saved : [{ productId: o.productId }];
+      const amounts = itemAmounts(o.amountTotal, items.map((it) => it.amount ?? findProduct(config, it.productId)?.amountJpy));
+      for (const [i, { productId, productName }] of items.entries()) {
+        byProduct[productId] ??= { count: 0, revenue: 0, name: findProduct(config, productId)?.name ?? productName ?? productId };
+        byProduct[productId].count += 1;
+        byProduct[productId].revenue += amounts[i] ?? 0; // 内訳が確かでない注文は、合計（revenue）だけに数える
       }
     }
     return json({ orderCount: orders.length, revenue, currency: 'jpy', byProduct, sinceMs });
@@ -502,13 +330,12 @@ document.addEventListener('DOMContentLoaded',renderCart);
     async fetch(request) {
       const url = new URL(request.url);
       let { pathname } = url;
-      // nokaji.jp/store/* 同一ゾーンレール: /store 前置を剥がして root ルーティングに合流。
-      // workers.dev の root パスは prefix 無し＝従来通り動作（additive・既存を壊さない）。
+      // 既存サイトの /store 配下にも置けるように、/store を外してから振り分ける（単独ドメインではそのまま動く）。
       const basePath = (pathname === '/store' || pathname.startsWith('/store/')) ? '/store' : '';
       if (basePath) pathname = pathname.slice('/store'.length) || '/';
       try {
-        if (request.method === 'GET' && pathname === '/healthz') return json({ ok: true });
-        if (request.method === 'GET' && pathname === '/') return routeStorefront(basePath);
+        if (request.method === 'GET' && pathname === '/healthz') return json({ ok: true, version: VERSION });
+        if (request.method === 'GET' && pathname === '/') return html(renderStorefront({ config, basePath }));
         if (request.method === 'GET' && pathname.startsWith('/api/admin/')) {
           const auth = adminAuth(request);
           if (!auth.ok) return json({ error: 'unauthorized' }, auth.status);

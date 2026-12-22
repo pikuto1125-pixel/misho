@@ -4,38 +4,11 @@
 // 既存の単一商品テスト（app.test.js / d1store.integration.test.js）は不変で緑のまま。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+import { makeD1 } from './support/d1.js';
 import { D1Store } from '../src/d1store.js';
 import { MemoryStore } from '../../core/src/store.js';
 import { createApp } from '../src/app.js';
 import { signStripePayload } from '../../core/src/webhook.js';
-
-const SCHEMA = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8');
-
-function makeD1() {
-  const db = new DatabaseSync(':memory:');
-  db.exec(SCHEMA);
-  const d1 = {
-    prepare(sql) {
-      return {
-        params: [],
-        bind(...args) { this.params = args; return this; },
-        async run() {
-          const r = db.prepare(sql).run(...this.params);
-          return { success: true, meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid ?? 0) } };
-        },
-        async first(col) {
-          const row = db.prepare(sql).get(...this.params);
-          if (row == null) return null;
-          return col == null ? row : row[col];
-        },
-        async all() { return { results: db.prepare(sql).all(...this.params) }; },
-      };
-    },
-  };
-  return { db, d1 };
-}
 
 const SECRETS = {
   stripeSecretKey: 'sk_test_dummy',
@@ -104,7 +77,7 @@ test('A-orderItems: putOrderItem/getOrderItems が MemoryStore と一致（冪�
   await dst.putOrder(order);
   await mem.putOrder(order);
 
-  const itemA = { productId: 'a', licenseKey: 'PACK-AAAA-BBBB-CCCC-DDDD-1', issuedAt: 2000 };
+  const itemA = { productId: 'a', licenseKey: 'PACK-AAAA-BBBB-CCCC-DDDD-1', issuedAt: 2000, productName: '商品A', amount: 1500 };
   assert.deepEqual(await dst.putOrderItem('ord_a', itemA), await mem.putOrderItem('ord_a', itemA));
   // 同一 productId の再投入は冪等（最初の鍵を保つ）
   const itemA2 = { productId: 'a', licenseKey: 'PACK-XXXX-YYYY-ZZZZ-WWWW-2', issuedAt: 3000 };
@@ -189,4 +162,51 @@ test('C-cart-idempotent: 同一 session の二重 webhook で order_items は重
   assert.equal(second.duplicate, true);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM orders WHERE session_id=?1').get('cs_cart_dup').n, 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM order_items WHERE order_id=(SELECT id FROM orders WHERE session_id=?1)').get('cs_cart_dup').n, 2);
+});
+
+// ============ D: 領収書と売上集計は、購入時の控えを使う ============
+
+const ADMIN = { headers: { authorization: 'Bearer tok_admin_1' } };
+
+test('D-snapshot: 購入後に値段・名前・取扱いを変えても、領収書と商品別の売上は購入時のまま', async (t) => {
+  const { db, d1 } = makeD1();
+  t.after(() => db.close());
+  let clock = Date.UTC(2026, 5, 19, 3);
+  const config = structuredClone(CONFIG);
+  const app = createApp({ store: new D1Store(d1), config, secrets: { ...SECRETS, adminToken: 'tok_admin_1' }, files: makeFiles(), now: () => clock });
+  const payload = JSON.stringify({ type: 'checkout.session.completed', data: { object: cartSession({ id: 'cs_snap' }) } });
+  await app.fetch(new Request('https://store.test/webhook/stripe', {
+    method: 'POST',
+    body: payload,
+    headers: { 'stripe-signature': signStripePayload(payload, SECRETS.stripeWebhookSecret, clock) },
+  }));
+
+  clock += 10 * 24 * 3600 * 1000;
+  config.products.a.name = '改名した商品';
+  config.products.a.amountJpy = 9900;
+  delete config.products.b;
+
+  const receipt = await (await app.fetch(new Request('https://store.test/receipt?session_id=cs_snap'))).text();
+  for (const s of ['2026-06-19', '商品A', '商品B', '¥1,500', '¥2,000', '¥3,500']) assert.ok(receipt.includes(s), s);
+  for (const s of ['2026-06-29', '改名した商品', '9,900']) assert.ok(!receipt.includes(s), s);
+
+  const summary = await (await app.fetch(new Request('https://store.test/api/admin/summary', ADMIN))).json();
+  assert.equal(summary.revenue, 3500);
+  assert.equal(summary.byProduct.a.revenue, 1500);
+  assert.equal(summary.byProduct.b.revenue, 2000);
+});
+
+test('D-legacy: 控えが無い過去の注文は、合計と一致するときだけ商品ごとの金額を出す', async (t) => {
+  const { db, d1 } = makeD1();
+  t.after(() => db.close());
+  const config = structuredClone(CONFIG);
+  const app = createApp({ store: new D1Store(d1), config, secrets: SECRETS, files: makeFiles() });
+  db.exec(`INSERT INTO orders VALUES ('ord_old','cs_old','a',NULL,3500,'jpy',1781838000000);
+           INSERT INTO order_items (order_id, product_id, license_key, issued_at) VALUES ('ord_old','a',NULL,1), ('ord_old','b',NULL,1);`);
+  const open = async () => (await app.fetch(new Request('https://store.test/receipt?session_id=cs_old'))).text();
+  assert.ok((await open()).includes('¥2,000'));
+  config.products.b.amountJpy = 9900;
+  const after = await open();
+  assert.ok(!after.includes('9,900'));
+  assert.ok(after.includes('¥3,500'));
 });
