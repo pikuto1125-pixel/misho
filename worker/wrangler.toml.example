@@ -1,9 +1,12 @@
-# コピーして wrangler.toml にし、自分の値を入れる
+# コピーして wrangler.toml にし、database_id を自分の値に置き換える
+#   npx wrangler d1 create misho               ← 表示された database_id を下に書く
+#   npx wrangler r2 bucket create misho-files
+#   npx wrangler d1 migrations apply misho --remote   ← 表を作る・更新する（何度実行しても安全）
 # secrets は wrangler secret put で登録（ファイルに書かない）:
-#   wrangler secret put STRIPE_SECRET_KEY
-#   wrangler secret put STRIPE_WEBHOOK_SECRET
-#   wrangler secret put DOWNLOAD_TOKEN_SECRET
-#   wrangler secret put ADMIN_TOKEN        # MCP / 管理 API 用（未設定なら admin ルートは無効）
+#   npx wrangler secret put STRIPE_SECRET_KEY
+#   npx wrangler secret put STRIPE_WEBHOOK_SECRET
+#   npx wrangler secret put DOWNLOAD_TOKEN_SECRET     # 16 文字以上のランダムな文字列
+#   npx wrangler secret put ADMIN_TOKEN               # MCP / 管理 API 用（未設定なら admin ルートは無効）
 name = "misho"
 main = "src/index.js"
 compatibility_date = "2026-06-01"
@@ -11,9 +14,10 @@ compatibility_flags = ["nodejs_compat"]   # core が node:crypto を使うため
 
 [[d1_databases]]
 binding = "DB"
-database_name = "store-rail"
+database_name = "misho"
 database_id = "YOUR_D1_DATABASE_ID"
+migrations_dir = "migrations"
 
 [[r2_buckets]]
 binding = "FILES"
-bucket_name = "store-rail-files"
+bucket_name = "misho-files"

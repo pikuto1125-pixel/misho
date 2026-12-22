@@ -19,10 +19,12 @@ test('期限切れは expired', () => {
   assert.equal(verifyDownloadToken(token, SECRET).reason, 'expired');
 });
 
-test('署名改竄は signature（fail-closed）', () => {
+test('署名改竄は signature（fail-closed）：どの 1 文字を変えても通らない', () => {
   const token = signDownloadToken(fields, SECRET);
-  const tampered = token.slice(0, -2) + (token.endsWith('A') ? 'B' : 'A') + token.slice(-1);
-  assert.equal(verifyDownloadToken(tampered, SECRET).ok, false);
+  for (let i = token.lastIndexOf('.') + 1; i < token.length; i++) {
+    const tampered = token.slice(0, i) + (token[i] === 'A' ? 'B' : 'A') + token.slice(i + 1);
+    assert.equal(verifyDownloadToken(tampered, SECRET).reason, 'signature', `${i} 文字目`);
+  }
 });
 
 test('別 secret は signature', () => {

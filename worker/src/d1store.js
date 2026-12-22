@@ -2,7 +2,7 @@
 // 原子性の要：
 //   - orders.session_id UNIQUE + INSERT OR IGNORE → 二重 webhook の check-then-act race を DB 制約で閉じる
 //   - downloads の残回数は UPDATE ... WHERE remaining > 0 の条件付き減算 → RMW race なし
-// ⚠️ 本ファイルは wrangler d1 ローカル実行での統合テスト前（純関数層と router は node テスト済）
+// スキーマは worker/migrations/。統合テストは worker/test/d1store.integration.test.js（実 SQLite）
 export class D1Store {
   constructor(db) {
     this.db = db;
@@ -56,6 +56,41 @@ export class D1Store {
   async getLicenseByOrder(orderId) {
     const row = await this.db.prepare('SELECT * FROM licenses WHERE order_id = ?1').bind(orderId).first();
     return row ? { key: row.license_key, productId: row.product_id, issuedAt: row.issued_at } : null;
+  }
+
+  #toItem(row) {
+    return row
+      ? {
+          productId: row.product_id,
+          licenseKey: row.license_key ?? null,
+          issuedAt: row.issued_at,
+          productName: row.product_name ?? null,
+          amount: row.amount ?? null,
+        }
+      : null;
+  }
+
+  // カート多商品：order_items（INSERT OR IGNORE で冪等・同一 product_id は最初を保つ）
+  async putOrderItem(orderId, item) {
+    await this.db
+      .prepare(
+        'INSERT OR IGNORE INTO order_items (order_id, product_id, license_key, issued_at, product_name, amount) VALUES (?1,?2,?3,?4,?5,?6)'
+      )
+      .bind(orderId, item.productId, item.licenseKey ?? null, item.issuedAt, item.productName ?? null, item.amount ?? null)
+      .run();
+    const row = await this.db
+      .prepare('SELECT * FROM order_items WHERE order_id = ?1 AND product_id = ?2')
+      .bind(orderId, item.productId)
+      .first();
+    return this.#toItem(row);
+  }
+
+  async getOrderItems(orderId) {
+    const { results } = await this.db
+      .prepare('SELECT * FROM order_items WHERE order_id = ?1 ORDER BY rowid')
+      .bind(orderId)
+      .all();
+    return (results ?? []).map((row) => this.#toItem(row));
   }
 
   async grantDownload(orderId, fileId, maxDownloads) {

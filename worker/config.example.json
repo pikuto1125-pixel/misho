@@ -1,32 +1,32 @@
 {
-  "brandName": "AI Hack Lab",
+  "brandName": "サンプル商店",
   "baseUrl": "https://store.example.com",
-  "descriptorSuffix": "AIHACKLAB",
+  "descriptorSuffix": "SAMPLE",
   "enableKonbini": false,
-  "keyPrefix": "PACK",
+  "keyPrefix": "SAMP",
   "maxDownloads": 5,
   "downloadTtlMs": 86400000,
   "products": {
-    "kit_websuite": {
-      "name": "WEBテスト解法の型キット",
+    "sample_guide": {
+      "name": "はじめての直販ガイド（見本）",
+      "tagline": "この商品は表示例です。自分の商品に置き換えてください。",
+      "bullets": ["PDF 24 ページ", "購入後すぐにダウンロード"],
       "amountJpy": 1500,
       "license": true,
-      "files": [{ "id": "pdf_main", "filename": "websuite_kit_v1.pdf" }]
+      "files": [{ "id": "sample_guide_pdf", "filename": "guide.pdf" }]
     }
   },
   "files": {
-    "pdf_main": { "r2Key": "products/websuite_kit_v1.pdf", "contentType": "application/pdf", "filename": "websuite_kit_v1.pdf" }
+    "sample_guide_pdf": { "r2Key": "products/guide.pdf", "contentType": "application/pdf", "filename": "guide.pdf" }
+  },
+  "storefront": {
+    "tagline": "つくった人から、直接買える店",
+    "lead": ["すべてダウンロードでお届けします。", "決済が完了すると、すぐに受け取れます。"]
   },
   "legal": {
-    "brandName": "AI Hack Lab",
-    "siteUrl": "https://store.example.com",
     "contactEmail": "contact@example.com",
-    "descriptorSuffix": "AIHACKLAB",
-    "seller": { "disclosureMode": "on_request", "invoice": { "qualified": false } },
+    "seller": { "disclosureMode": "on_request", "responsiblePerson": "見本 太郎", "invoice": { "qualified": false } },
     "environment": ["モダンブラウザ（Chrome / Edge / Safari 最新版）", "PDF 閲覧環境"],
-    "ai": { "usesExternalAI": false, "generatedContent": true },
-    "products": {
-      "kit_websuite": { "name": "WEBテスト解法の型キット", "amountJpy": 1500 }
-    }
+    "ai": { "usesExternalAI": false, "generatedContent": false }
   }
 }

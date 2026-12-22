@@ -1,0 +1,37 @@
+name: Stripe review feedback / Stripe の審査で指摘されたこと
+description: Share what a review asked you to fix, so it can become a check. 指摘された内容を、次の人のための検査項目にします。
+labels: [compliance-check]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please leave out your name, address, account ID and anything Stripe marked as confidential.
+        氏名・住所・アカウント ID など、個人や店を特定できる情報は書かないでください。
+  - type: textarea
+    id: flagged
+    attributes:
+      label: What was flagged? / 何を指摘されましたか
+      description: Describe it in your own words. 自分の言葉で書いてください。
+    validations:
+      required: true
+  - type: textarea
+    id: fix
+    attributes:
+      label: What did you change, and did it pass? / どう直し、結果はどうでしたか
+    validations:
+      required: true
+  - type: dropdown
+    id: known
+    attributes:
+      label: Did `npm run check` catch it? / `npm run check` で見つかりましたか
+      options:
+        - "No / いいえ"
+        - "Yes / はい"
+        - "I didn't run it / 実行していません"
+    validations:
+      required: true
+  - type: input
+    id: when
+    attributes:
+      label: Roughly when? / いつ頃ですか
+      placeholder: 2026-12

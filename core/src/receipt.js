@@ -7,6 +7,8 @@
 //   - 内税。税額 = total × 10/110 を端数処理 1 回（floor デフォルト・事業者選択で round/ceil）
 //   - 免税事業者（qualified=false）→ 登録番号なしの「領収書」として出力（インボイス様式を偽装しない）
 
+import { itemAmounts } from './products.js';
+
 const ROUNDERS = {
   floor: Math.floor,
   round: Math.round,
@@ -23,6 +25,13 @@ export function splitTaxIncluded(totalJpy, ratePercent = 10, rounding = 'floor')
 
 export function buildReceipt({ order, product, seller, now = Date.now() }) {
   if (!order || !product || !seller) throw new Error('order/product/seller required');
+  return buildReceiptItems({ order, items: [product], seller, now });
+}
+
+// 明細は商品ごと、税計算は合計（order.amountTotal）から 1 回だけ行う。
+// items は { name, amountJpy, taxRatePercent }。金額は合計と一致するときだけ明細に載せる。
+export function buildReceiptItems({ order, items, seller, now = Date.now() }) {
+  if (!order || !Array.isArray(items) || items.length === 0 || !seller) throw new Error('order/items/seller required');
   const qualified = Boolean(seller.invoice?.qualified);
   const regNo = seller.invoice?.registrationNumber ?? null;
   if (qualified && !/^T\d{13}$/.test(regNo ?? '')) {
@@ -30,34 +39,30 @@ export function buildReceipt({ order, product, seller, now = Date.now() }) {
   }
   const { taxable, tax, ratePercent } = splitTaxIncluded(
     order.amountTotal,
-    product.taxRatePercent ?? 10,
+    items[0].taxRatePercent ?? 10,
     seller.invoice?.rounding ?? 'floor'
   );
-  const issuedAt = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date(now)); // YYYY-MM-DD
+  const amounts = itemAmounts(order.amountTotal, items.map((it) => it.amountJpy));
   return {
     documentType: qualified ? '領収書（適格請求書）' : '領収書',
     issuer: {
       name: seller.invoice?.issuerName ?? seller.brandName,
       registrationNumber: qualified ? regNo : null,
     },
-    issuedAt, // ②取引年月日（即時引渡しのため発行日 = 取引日）
+    issuedAt: jstDate(order.paidAt ?? now), // ② 開いた日ではなく、購入した日
     recipientName: order.recipientName ?? (order.email ? `${order.email} 様` : '購入者 様'), // ⑥
-    lines: [
-      {
-        description: `${product.name}（電子データの提供）`, // ③ 軽減税率対象なし
-        amountIncluded: order.amountTotal,
-        ratePercent,
-      },
-    ],
-    totalsByRate: [
-      { ratePercent, taxable, tax, total: order.amountTotal }, // ④⑤
-    ],
+    lines: items.map((it, i) => ({
+      description: `${it.name}（電子データの提供）`, // ③ 軽減税率対象なし
+      amountIncluded: amounts[i],
+      ratePercent,
+    })),
+    totalsByRate: [{ ratePercent, taxable, tax, total: order.amountTotal }], // ④⑤
     totalIncluded: order.amountTotal,
-    notes: qualified
-      ? []
-      : ['発行者は適格請求書発行事業者ではありません（本書は適格請求書ではありません）。'],
+    notes: qualified ? [] : ['発行者は適格請求書発行事業者ではありません（本書は適格請求書ではありません）。'],
   };
 }
+
+const jstDate = (ms) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date(ms)); // YYYY-MM-DD
 
 // 適格請求書 6 要件の機械検証。missing が空 = 要件充足。
 export function validateReceipt(receipt) {
@@ -89,6 +94,7 @@ export function validateReceipt(receipt) {
 // 印刷用 HTML（PDF gotcha 教訓：background-clip 系装飾を使わない・印刷 CSS 同梱）
 export function renderReceiptHtml(receipt) {
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const yen = (n) => (n == null ? '—' : `¥${n.toLocaleString('ja-JP')}`);
   const rate = receipt.totalsByRate[0];
   return `<!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8">
@@ -103,14 +109,14 @@ export function renderReceiptHtml(receipt) {
   @media print { body { margin: 0; } .no-print { display: none !important; } }
 </style></head><body>
 <h1>${esc(receipt.documentType)}</h1>
-<p class="meta">発行日（取引年月日）: ${esc(receipt.issuedAt)}</p>
+<p class="meta">取引年月日: ${esc(receipt.issuedAt)}</p>
 <p>${esc(receipt.recipientName)}</p>
 <table>
   <tr><th>品目</th><th class="num">金額（税込）</th></tr>
-  ${receipt.lines.map((l) => `<tr><td>${esc(l.description)}</td><td class="num">¥${l.amountIncluded.toLocaleString('ja-JP')}</td></tr>`).join('')}
-  <tr><td>${rate.ratePercent}% 対象（税抜）</td><td class="num">¥${rate.taxable.toLocaleString('ja-JP')}</td></tr>
-  <tr><td>消費税（${rate.ratePercent}%）</td><td class="num">¥${rate.tax.toLocaleString('ja-JP')}</td></tr>
-  <tr><th>合計（税込）</th><th class="num">¥${receipt.totalIncluded.toLocaleString('ja-JP')}</th></tr>
+  ${receipt.lines.map((l) => `<tr><td>${esc(l.description)}</td><td class="num">${yen(l.amountIncluded)}</td></tr>`).join('')}
+  <tr><td>${rate.ratePercent}% 対象（税抜）</td><td class="num">${yen(rate.taxable)}</td></tr>
+  <tr><td>消費税（${rate.ratePercent}%）</td><td class="num">${yen(rate.tax)}</td></tr>
+  <tr><th>合計（税込）</th><th class="num">${yen(receipt.totalIncluded)}</th></tr>
 </table>
 <p class="meta">発行者: ${esc(receipt.issuer.name)}${receipt.issuer.registrationNumber ? ` ／ 登録番号: ${esc(receipt.issuer.registrationNumber)}` : ''}</p>
 ${receipt.notes.map((n) => `<p class="meta">※ ${esc(n)}</p>`).join('')}

@@ -9,6 +9,7 @@ export class MemoryStore {
     this.ordersBySession = new Map();
     this.orders = new Map();
     this.licensesByOrder = new Map();
+    this.orderItems = new Map(); // orderId -> Map(productId -> 明細)（カート多商品）
     this.grants = new Map(); // `${orderId}|${fileId}` -> { remaining }
     this.events = [];
   }
@@ -37,6 +38,27 @@ export class MemoryStore {
 
   async getLicenseByOrder(orderId) {
     return this.licensesByOrder.get(orderId) ?? null;
+  }
+
+  // カート多商品：1 注文に複数の (product, license)。同一 productId は冪等（上書きしない）。
+  // productName / amount は購入時の控え（控えが無い過去の注文では null）。
+  async putOrderItem(orderId, item) {
+    if (!this.orderItems.has(orderId)) this.orderItems.set(orderId, new Map());
+    const m = this.orderItems.get(orderId);
+    if (!m.has(item.productId)) {
+      m.set(item.productId, {
+        productId: item.productId,
+        licenseKey: item.licenseKey ?? null,
+        issuedAt: item.issuedAt,
+        productName: item.productName ?? null,
+        amount: item.amount ?? null,
+      });
+    }
+    return m.get(item.productId);
+  }
+
+  async getOrderItems(orderId) {
+    return [...(this.orderItems.get(orderId)?.values() ?? [])];
   }
 
   async grantDownload(orderId, fileId, maxDownloads) {

@@ -1,0 +1,34 @@
+name: Bug report / 不具合の報告
+description: Something doesn't work as described. 日本語でも英語でも書けます。
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please leave out API keys, customer names, email addresses and session IDs.
+        API キー、お客様の名前・メールアドレス、セッション ID は書かないでください。
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect? / 何が起きたか、どうなると思っていたか
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce / 再現の手順
+      description: A small config that shows the problem helps a lot. 問題が起きる最小の config があると助かります。
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version / 版
+      description: "Open /healthz on your store, or check package.json. 店の /healthz か package.json で確認できます。"
+      placeholder: 0.2.0
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Node.js version and OS

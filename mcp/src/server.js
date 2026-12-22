@@ -3,6 +3,7 @@
 //   claude mcp add misho -- node mcp/src/server.js
 //   env: MISHO_BASE_URL=https://your-worker.workers.dev  MISHO_ADMIN_TOKEN=...  MISHO_CONFIG=worker/config.json
 import { createInterface } from 'node:readline';
+import { VERSION } from '../../core/src/version.js';
 import { createMcpHandlers } from './handlers.js';
 
 export function handleRpc(msg, handlers) {
@@ -14,7 +15,7 @@ export function handleRpc(msg, handlers) {
       return reply({
         protocolVersion: '2025-06-18',
         capabilities: { tools: {} },
-        serverInfo: { name: 'misho-mcp', version: '0.1.0' },
+        serverInfo: { name: 'misho-mcp', version: VERSION },
       });
     case 'notifications/initialized':
       return null; // notification には応答しない

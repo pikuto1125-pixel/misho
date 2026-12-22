@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem / 脆弱性の報告
+    url: https://github.com/pikuto1125-pixel/misho/security/advisories/new
+    about: Please report security problems privately. 公開の Issue には書かないでください。

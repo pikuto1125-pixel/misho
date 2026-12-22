@@ -1,82 +1,157 @@
-# 実生（みしょう / Misho）
+# Misho (実生)
 
-**接ぎ木でなく、種から。**
+[![CI](https://github.com/pikuto1125-pixel/misho/actions/workflows/ci.yml/badge.svg)](https://github.com/pikuto1125-pixel/misho/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[野鍛冶 — Nokaji](https://nokaji.jp/)（個人の仕事道具を打つ工房）の道具のひとつ。
+[日本語](README.ja.md)
 
-実生（みしょう）とは、接ぎ木ではなく種から自力で育った木のこと。
-誰かの台木（プラットフォーム）に接がれて 22% を払い続けるのではなく、
-自分の種から、自分の根で育つ商売を。
+**Sell your own digital products in Japan from your own Stripe account, with the legally required pages generated and checked by machine before the store can open.**
 
-実生は、日本の個人開発者が**自分の Stripe アカウントで**デジタル商品を直販するための OSS レール。
-「作る」は Claude Code が解決した。残った壁は「売る」——
-Stripe 本番審査・アカウント凍結・特商法の住所公開・インボイス対応。
-実生は checkout の配管と一緒に、**日本の法対応を機械チェック可能な形で**同梱する。
+Misho is a small store for one-person businesses. It gives you a product page with a cart, Stripe Checkout, licence keys, expiring download links, receipts, and the legal pages a seller in Japan has to publish. It runs on Cloudflare Workers and has no runtime dependencies.
 
-## 設計原則
+![The example store: a product card, a cart and the steps of a purchase](docs/storefront.png)
 
-1. **金に触れない**：決済は Stripe Checkout（ホスト型）のみ。カード情報はこのコードを一切通らない。hosted 版でも資金は Stripe が直接分配し、運営者の手元を通らない（資金移動業に該当しない構造）
-2. **二値で検証する**：法対応は「適合か否か」。実在した審査落ち 13 パターンを負変異テストとして固定し、生成物が全パターンを検出できることを CI で保証する
-3. **管理画面を作らない**：運用は MCP / Claude Code skill から自然言語で（「今月の売上見せて」「商品追加して」）
-4. **¥0 で動く**：Cloudflare Workers + D1 + R2 の無料枠で完結
-5. **盛らない**：「審査に必ず通る」とは言わない。通過事例のチェックリストを機械化しただけ。本プロジェクトは法的助言を提供しない
+## Why it exists
 
-## 料金の考え方（手数料を選べるレール）
+AI coding tools have made it realistic for one person to build something worth paying for. Selling it in Japan is still where it gets stuck:
 
-| 形態 | 実生の取り分 | 売り手の総コスト | 用途 |
-|---|---|---|---|
-| self-host（自分で deploy） | 0% | Stripe 3.6% のみ | 種から自分で育てる人 |
-| hosted（実生が運用） | 2% | 5.6%（= BOOTH 並みで自分の店） | 楽に始めたい人 |
-| hosted + 銀行振込ルート | 2%（月締め） | 2% のみ | 高単価・B2B（バーチャル口座 + Webhook 自動照合・v0.2） |
+- **The law requires a disclosure page.** Under the Act on Specified Commercial Transactions (特定商取引法), an online seller has to publish who they are, what things cost, when delivery happens and how refunds work. Part of it must also appear on the last screen before payment. [Stripe requires the page too](https://support.stripe.com/questions/how-to-create-and-display-a-commerce-disclosure-page).
+- **That page can put your home address on the internet.** The law lets a seller leave out their name, address and phone number if they disclose them promptly on request. Misho uses that form by default.
+- **Receipts have rules.** A seller registered under the invoice system (インボイス制度) issues qualified invoices. A seller who isn't registered must not hand out something that looks like one.
 
-比較：ココナラ 22% / note 約 15% / BOOTH 5.6%。
+These requirements can be checked the way tests are checked. Misho does that, and refuses to start while something required is missing.
 
-## 構成
+## What you get
 
-```
-core/
-  src/
-    keygen.js     ライセンスキー生成・検証（Crockford Base32 + checksum）
-    token.js      署名付き DL トークン（HMAC-SHA256・期限付き）
-    webhook.js    Stripe webhook 署名検証（fail-closed）+ 注文/ライセンス発行（冪等）
-    receipt.js    領収書/適格請求書データ生成（インボイス 6 要件・JPY 整数演算）
-    checkout.js   Checkout Session パラメータ生成 + 凍結リスク lint + Connect 手数料
-    stripeform.js Stripe REST bracket 記法 encoder（依存ゼロ・Connect 対応）
-    store.js      ストア interface（テスト用 in-memory / 本番 D1 アダプタ）
-  legal/
-    templates.js  特商法（通常/省略方式）・利用規約（AI 条項）・プライバシーポリシー生成
-    checklist.js  機械コンプライアンスチェック（実在事故 13 パターン + 設定 lint）
-worker/
-  src/app.js      HTTP ルーター（DI 設計・起動時コンプライアンス gate・admin API）
-  src/d1store.js  D1 アダプタ（UNIQUE 制約 + 条件付き UPDATE で race を DB 層で閉鎖）
-  src/index.js    Cloudflare Workers エントリ
-  schema.sql      D1 schema
-mcp/              MCP server（売上・注文・コンプライアンスを Claude から操作）
-skills/           Claude Code setup skill（非エンジニア向け対話セットアップ）
+| | |
+|---|---|
+| **Storefront** | A product page and cart driven by one config file, on its own domain or under `/store` on a site you already have |
+| **Payments** | Stripe-hosted Checkout with cards and, optionally, convenience-store (konbini) payments. One-time purchases and subscriptions. Card details never reach this code |
+| **Delivery** | Licence keys with a check character, and signed download links that expire and have a per-file limit |
+| **Receipts** | Dated on the day of purchase, in qualified-invoice format if you are registered |
+| **Legal pages** | The 特定商取引法 disclosure, terms of service and privacy policy, plus the delivery and refund terms on the payment screen |
+| **Checks** | 21 checks on the documents and 12 on the configuration. Serious problems stop the store from starting |
+| **Agent tools** | An MCP server for sales, orders and compliance checks, and a setup guide written for coding agents |
+
+Everything a customer sees is in Japanese.
+
+## Try it
+
+You need Node.js 22.13 or later. There are no accounts to create and nothing to install:
+
+```sh
+git clone https://github.com/pikuto1125-pixel/misho.git
+cd misho
+npm test         # unit and integration tests
+npm run check    # check the example store's configuration
+npm run smoke    # run a purchase in the local Workers runtime (downloads wrangler)
 ```
 
-## status
+`npm run smoke` starts the real Workers runtime with a local database and file storage, sends it a signed payment notification, and follows the order to the licence key, the download and the receipt. It never contacts Stripe.
 
-- [x] 需要・競合・法構造リサーチ（6 波）
-- [x] 名称確定「実生（Misho）」— J-PlatPat 称呼照会 0 件・npm `misho` 空き（結/継/楔/締/実(みのり) は衝突検証で却下の系譜）
-- [x] コア純関数層 + 機械テスト（負変異 19 本含む）
-- [x] HTTP ルーター + 一連フロー E2E テスト + admin API
-- [x] Stripe Connect 2% プラットフォーム手数料（hosted のみ・self-host は 0）
-- [x] MCP server + setup skill
-- [x] Cloudflare Workers エントリ + D1 schema
-- [x] Stripe テストモード実 E2E（2026-06-12・wrangler dev + ローカル D1/R2 + 実 Stripe API）
-      — checkout → Playwright 実ブラウザ 4242 決済 → 実署名 webhook → license 発行 → 署名付き DL（バイト一致）→ 領収書 → admin API → 再送冪等性 まで全通し
-      — 発見バグ 1 件修正：配信失敗（R2 不在/例外）時に DL 枠を消費していた → `restoreDownload` で失敗時返却（実 D1 で障害シミュレーション検証済み）
-- [x] 第一号テナント移管（テストモード）：実キット PDF（660KB・日本語 filename RFC 5987 配信）で購入→DL 全通し
-- [x] CF Workers 本番 deploy（2026-06-12・本番フル E2E 実証済・テストキー運用）
-- [x] fresh-context 独立監査（2026-06-12・🔴 BLOCKING 0 件で GO。指摘 S-1 = インボイス config 参照パス不整合は修正済 + 回帰テスト追加）
-- [ ] Connect プラットフォーム申請の審査完了 → 本番キー切替（hosted 稼働前に必須）
-- [ ] 銀行振込 0% ルート（GMO あおぞら バーチャル口座 + Webhook）v0.2
+To see a check fail, copy `worker/config.example.json`, set a price to `1500.5` and `keyPrefix` to `SAMPLE`, and run `npm run check -- your-copy.json`.
 
-テスト: `npm test` → 95 pass / 0 fail
+## Set up a store
 
-⚠️ 観測メモ：wrangler dev（miniflare）の cold start 直後 1-2 リクエストでレスポンスボディが途切れる事象を 1 度観測（以後再現せず・本番 Workers とは別系統）。本番 deploy 後の verify で要再確認。
+You need a Stripe account and a Cloudflare account. [skills/misho-setup/SKILL.md](skills/misho-setup/SKILL.md) covers the same steps in more detail, in Japanese.
+
+**1. Describe the store.** Copy `worker/config.example.json` to `worker/config.json`, fill in your products and seller details, and run `npm run check` until it passes. The file is ignored by Git.
+
+**2. Deploy.**
+
+```sh
+cd worker
+cp wrangler.toml.example wrangler.toml
+npx wrangler d1 create misho                      # copy the database_id into wrangler.toml
+npx wrangler r2 bucket create misho-files
+npx wrangler d1 migrations apply misho --remote   # create the tables
+npx wrangler r2 object put misho-files/products/guide.pdf --file=guide.pdf --remote
+npx wrangler deploy
+npx wrangler secret put DOWNLOAD_TOKEN_SECRET     # random, at least 16 characters
+npx wrangler secret put STRIPE_SECRET_KEY         # start with a test key
+npx wrangler secret put ADMIN_TOKEN               # optional, for the MCP server
+```
+
+**3. Connect Stripe.** In the Stripe Dashboard, add a webhook endpoint for `https://<your store>/webhook/stripe` with the events `checkout.session.completed` and `checkout.session.async_payment_succeeded`. Choose the **Snapshot** payload format: Thin events don't say what was bought, so Misho rejects them. Then save the signing secret:
+
+```sh
+npx wrangler secret put STRIPE_WEBHOOK_SECRET
+```
+
+Checkout stays closed until this is set, so nobody can pay for an order the store can't record.
+
+**4. Buy something yourself** with the test card `4242 4242 4242 4242`. Check the licence key, the download, the receipt and the three legal pages before you switch to live keys.
+
+To upgrade an existing store, follow the steps in the [changelog](CHANGELOG.md).
+
+## Use it with a coding agent
+
+Open the repository in Codex, Claude Code or another agent and ask it to follow `skills/misho-setup/SKILL.md`. The guide is written so that the agent asks you about your business, not about infrastructure.
+
+Once the store is running, the MCP server answers questions such as "How much did we sell this month?" and "Are the legal pages still complete?"
+
+<details>
+<summary>Codex: <code>~/.codex/config.toml</code></summary>
+
+```toml
+[mcp_servers.misho]
+command = "node"
+args = ["/path/to/misho/mcp/src/server.js"]
+env_vars = ["MISHO_ADMIN_TOKEN"]   # forwarded from your shell
+
+[mcp_servers.misho.env]
+MISHO_BASE_URL = "https://your-store.example.com"
+MISHO_CONFIG = "/path/to/misho/worker/config.json"
+```
+
+</details>
+
+<details>
+<summary>Claude Code</summary>
+
+```sh
+claude mcp add \
+  --env MISHO_BASE_URL=https://your-store.example.com \
+  --env MISHO_ADMIN_TOKEN=your-admin-token \
+  --env MISHO_CONFIG=/path/to/misho/worker/config.json \
+  --transport stdio misho -- node /path/to/misho/mcp/src/server.js
+```
+
+</details>
+
+## How the checks work
+
+Every document check has a test that removes the wording it looks for and confirms that the gap is caught. A check without such a test fails the build.
+
+| Checks | What they cover | Where they come from |
+|---|---|---|
+| T1–T6, P1–P5, K1–K3 | Gaps in the terms, privacy policy and disclosure page | [A published account](https://zero-webcreate.com/legal-guide/) by a developer who failed Stripe's review and then audited their own pages |
+| K4–K8 | Items the law requires from a seller of digital goods | [Consumer Affairs Agency guide](https://www.no-trouble.caa.go.jp/what/mailorder/) |
+| K9 | The person responsible for operations | [Stripe's guide to the disclosure page](https://support.stripe.com/questions/how-to-create-and-display-a-commerce-disclosure-page) |
+| P6 | Disclosure of Google Analytics, when it is switched on | [Google Analytics terms](https://marketingplatform.google.com/about/analytics/terms/us/) |
+| C1–C12 | Settings that would fail only after a customer has paid, and settings that raise the risk of disputes or a frozen account | [Stripe documentation](https://docs.stripe.com/) and this code |
+
+Passing the checks is not legal advice, and it doesn't guarantee that Stripe will approve an account.
+
+## What it doesn't do
+
+- **It sends no email.** Buyers get their licence key and downloads on the page they land on after paying.
+- **Expired downloads can't be reissued** from Misho. Links last 24 hours from purchase unless you change `downloadTtlMs`.
+- **Subscriptions stop at the first payment.** Renewals and cancellations are handled in Stripe and aren't recorded here.
+- **Refunds and disputes don't revoke** a licence key or a download.
+- **The card statement name is checked, not set.** Enter the same name in the Stripe Dashboard.
+- **The sales summary reads up to 1,000 orders.**
+
+## Project status
+
+Misho runs the maintainer's own store at [nokaji.jp/store](https://nokaji.jp/store/). It is young, and the config format may still change; the changelog says how to upgrade.
+
+One person designs and directs the project, and AI coding agents write the code. That is why it relies on checks a machine can run: CI runs the tests on three Node.js versions and a complete purchase in the Workers runtime for every change.
+
+## Contributing
+
+The most useful thing you can bring is what a real Stripe review asked you to change. [Open an issue](https://github.com/pikuto1125-pixel/misho/issues/new/choose) in Japanese or English and it can become a check for the next person. See [CONTRIBUTING.md](CONTRIBUTING.md) for code changes and [SECURITY.md](SECURITY.md) for security problems.
 
 ## License
 
-MIT
+[MIT](LICENSE)
