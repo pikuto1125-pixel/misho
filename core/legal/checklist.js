@@ -6,6 +6,7 @@
 // severity: major = 公開ブロック級 / minor = 改善推奨 / warn = 注意喚起
 
 import { lintSellerConfig } from '../src/checkout.js';
+import { esc } from './templates.js';
 
 const CHECKS = [
   // ---- 利用規約（実録 重大 6 件）----
@@ -133,11 +134,20 @@ const CHECKS = [
     id: 'K6_IDENTITY_OR_DISCLOSURE',
     target: 'tokusho',
     severity: 'major',
-    test: (html, cfg) =>
-      cfg.seller?.disclosureMode === 'on_request'
-        ? /請求があれば遅滞なく開示/.test(html)
-        : /販売業者/.test(html) && Boolean(cfg.seller?.legalName),
-    message: '事業者特定情報（または請求時開示方式の明示）がありません',
+    test: (html, cfg) => {
+      const mode = cfg.seller?.disclosureMode;
+      if (mode === 'on_request') return /請求があれば遅滞なく開示/.test(html);
+      if (mode === 'platform_substitute') {
+        // 消費者庁Q&A Q18 の代替表示要件: 運営事業者連絡先の代替表示 + 現住所/本人電話の把握 + 確実に連絡が取れる状態 + 請求時の遅滞なき開示
+        return /確実に連絡が取れる状態/.test(html)
+          && /現住所および本人名義の電話番号を把握/.test(html)
+          && /遅滞なく/.test(html)
+          && Boolean(cfg.platform?.address) && html.includes(esc(cfg.platform.address))
+          && (cfg.seller?.legalName ? html.includes(esc(cfg.seller.legalName)) : /請求があれば遅滞なく開示/.test(html));
+      }
+      return /販売業者/.test(html) && Boolean(cfg.seller?.legalName);
+    },
+    message: '事業者特定情報がありません（full=氏名表示 / on_request=請求時開示の明示 / platform_substitute=消費者庁Q&A Q18 の代替表示要件）',
   },
   {
     id: 'K7_CONTACT',

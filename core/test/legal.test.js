@@ -105,6 +105,76 @@ test('省略方式では戸籍氏名を文書に出さない（プライバシ�
   assert.ok(docs.tokusho.includes('請求があれば遅滞なく開示'));
 });
 
+// ---- platform_substitute（消費者庁Q&A Q18：住所/電話を運営事業者の連絡先で代替表示）----
+
+const PSUB = {
+  ...GOLDEN,
+  seller: { disclosureMode: 'platform_substitute', legalName: '野鍛冶', invoice: { qualified: false } },
+  platform: { operatorName: '実生（運営事業者）', address: '東京都千代田区九段南1-2-3 〇〇ビル4F', phone: '03-1234-5678' },
+};
+
+test('platform_substitute：major 0 で通過し、運営事業者の連絡先と Q18 要件文言を表示する', () => {
+  const docs = generateLegalDocs(PSUB);
+  const r = runComplianceChecklist(docs, PSUB);
+  assert.equal(r.ok, true, JSON.stringify(r.failures));
+  assert.ok(docs.tokusho.includes(PSUB.platform.address), '運営事業者の住所を代替表示する');
+  assert.ok(docs.tokusho.includes(PSUB.platform.phone));
+  assert.ok(/確実に連絡が取れる状態/.test(docs.tokusho));
+  assert.ok(/Q18/.test(docs.tokusho));
+});
+
+test('platform_substitute：自宅住所をconfigに持たず、文書にも出さない', () => {
+  assert.equal(PSUB.seller.address, undefined);
+  const docs = generateLegalDocs(PSUB);
+  // 代替表示は運営事業者の住所のみ。販売者の住所欄は運営事業者住所で占有される。
+  assert.ok(docs.tokusho.includes(PSUB.platform.address));
+});
+
+test('platform_substitute：負変異で Q18 要件文言を欠落させると K6 が検出する', () => {
+  const docs = generateLegalDocs(PSUB);
+  docs.tokusho = docs.tokusho.replaceAll('確実に連絡が取れる状態', '連絡できる体制');
+  const r = runComplianceChecklist(docs, PSUB);
+  assert.ok(
+    r.failures.some((f) => f.id === 'K6_IDENTITY_OR_DISCLOSURE'),
+    `K6 未検出 failures=${JSON.stringify(r.failures.map((f) => f.id))}`
+  );
+});
+
+test('platform_substitute：氏名(商号)未設定なら戸籍名を出さず請求時開示にフォールバック', () => {
+  const cfg = { ...PSUB, seller: { disclosureMode: 'platform_substitute', invoice: { qualified: false } } };
+  const docs = generateLegalDocs(cfg);
+  assert.ok(/請求があれば遅滞なく開示/.test(docs.tokusho));
+  assert.equal(runComplianceChecklist(docs, cfg).ok, true, JSON.stringify(runComplianceChecklist(docs, cfg).failures));
+});
+
+test('platform_substitute：config.platform 欠落は生成時に拒否', () => {
+  assert.throws(() => generateLegalDocs({ ...PSUB, platform: undefined }), /config\.platform/);
+});
+
+// ---- 監査 SHOULD-FIX 修正の回帰固定 ----
+
+test('platform_substitute：esc 対象文字を含む商号/住所でも K6 が誤ブロックしない（監査SF1）', () => {
+  const cfg = {
+    ...PSUB,
+    seller: { disclosureMode: 'platform_substitute', legalName: '山田 & 田中商店', invoice: { qualified: false } },
+    platform: { operatorName: '実生', address: '東京都千代田区 A&B ビル<1>', phone: '03-1234-5678' },
+  };
+  const docs = generateLegalDocs(cfg);
+  const r = runComplianceChecklist(docs, cfg);
+  assert.equal(r.ok, true, JSON.stringify(r.failures));
+  assert.ok(!r.failures.some((f) => f.id === 'K6_IDENTITY_OR_DISCLOSURE'));
+  assert.ok(docs.tokusho.includes('山田 &amp; 田中商店'));
+});
+
+test('platform_substitute：法人は生成時に拒否（Q18 は個人事業者向け・監査SF2）', () => {
+  const cfg = { ...PSUB, seller: { ...PSUB.seller, entityType: 'corporation' } };
+  assert.throws(() => generateLegalDocs(cfg), /個人事業者/);
+});
+
+test('disclosureMode 未知値は生成時に拒否（typo の silent フォールバック防止・監査SF3）', () => {
+  assert.throws(() => generateLegalDocs({ ...GOLDEN, seller: { ...GOLDEN.seller, disclosureMode: 'FULL' } }), /disclosureMode/);
+});
+
 // ---- 設定 lint（凍結リスク等）の統合 ----
 
 test('C1：¥50,000 以上の一括デジタル商品に凍結リスク warn（ブロックはしない）', () => {

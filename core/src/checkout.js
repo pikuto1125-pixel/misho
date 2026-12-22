@@ -15,6 +15,19 @@ export function platformFeeJpy(amountJpy, feePercent) {
   return Math.floor((amountJpy * feePercent) / 100); // 端数は売り手有利（floor）
 }
 
+// 1 商品 → Stripe line_item。stripePriceId 優先・無ければ price_data（JPY 整数ガード）。
+// 単一購入とカート（複数 line_items）の両方が同じ規則で line_item を組むための共通関数。
+export function buildLineItem(product) {
+  if (product.stripePriceId) return { price: product.stripePriceId, quantity: 1 };
+  if (!Number.isInteger(product.amountJpy) || product.amountJpy <= 0) {
+    throw new Error('amountJpy must be a positive integer (JPY is zero-decimal)');
+  }
+  return {
+    price_data: { currency: 'jpy', unit_amount: product.amountJpy, product_data: { name: product.name } },
+    quantity: 1,
+  };
+}
+
 export function buildCheckoutSessionParams({ product, config, connect }) {
   if (!product?.id) throw new Error('product.id required');
   if (!config?.baseUrl) throw new Error('config.baseUrl required');
@@ -26,23 +39,7 @@ export function buildCheckoutSessionParams({ product, config, connect }) {
     metadata: { productId: product.id },
     payment_method_types: config.enableKonbini ? ['card', 'konbini'] : ['card'],
   };
-  if (product.stripePriceId) {
-    params.line_items = [{ price: product.stripePriceId, quantity: 1 }];
-  } else {
-    if (!Number.isInteger(product.amountJpy) || product.amountJpy <= 0) {
-      throw new Error('amountJpy must be a positive integer (JPY is zero-decimal)');
-    }
-    params.line_items = [
-      {
-        price_data: {
-          currency: 'jpy',
-          unit_amount: product.amountJpy,
-          product_data: { name: product.name },
-        },
-        quantity: 1,
-      },
-    ];
-  }
+  params.line_items = [buildLineItem(product)];
   // hosted 版のみ：プラットフォーム手数料（Stripe が分配・運営者は資金に触れない）
   if (connect?.accountId) {
     const feePercent = connect.feePercent ?? 2;
@@ -57,6 +54,25 @@ export function buildCheckoutSessionParams({ product, config, connect }) {
     }
   }
   return params;
+}
+
+// カート：複数商品を 1 セッションでまとめ買い。価格は config 由来の price_data ＝ クライアント改ざん不可。
+// metadata.productIds(CSV) が復号の正典、productId=先頭は schema 単一カラム/旧経路との後方互換。
+// 買い切り専用（サブスク混在・hosted connect は非対応＝最小実装）。
+export function buildCartCheckoutSessionParams({ items, config }) {
+  if (!Array.isArray(items) || items.length === 0) throw new Error('items required (non-empty)');
+  if (!config?.baseUrl) throw new Error('config.baseUrl required');
+  for (const it of items) if (!it?.id) throw new Error('item.id required');
+  const ids = items.map((it) => it.id);
+  return {
+    mode: 'payment',
+    locale: 'ja',
+    success_url: `${config.baseUrl}/thanks?session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${config.baseUrl}/cancel`,
+    metadata: { productIds: ids.join(','), productId: ids[0] },
+    payment_method_types: config.enableKonbini ? ['card', 'konbini'] : ['card'],
+    line_items: items.map(buildLineItem),
+  };
 }
 
 const DESCRIPTOR_RE = /^[A-Za-z0-9 .\-]{2,22}$/;

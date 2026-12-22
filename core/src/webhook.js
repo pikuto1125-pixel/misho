@@ -70,6 +70,11 @@ export async function handleStripeEvent(event, { store, config, now = Date.now()
     return { handled: true, duplicate: true, order: existing };
   }
 
+  // カート（複数商品）：metadata.productIds(CSV) が正典。無ければ従来の単一 productId 経路へ（後方互換）。
+  if (session.metadata?.productIds != null) {
+    return await handleMultiOrder({ session, store, config, now });
+  }
+
   const productId = session.metadata?.productId ?? null;
   const product = productId ? config.products?.[productId] : undefined;
   if (!product) {
@@ -110,4 +115,51 @@ export async function handleStripeEvent(event, { store, config, now = Date.now()
   }
   await store.appendEvent({ type: 'order_created', orderId: order.id, sessionId: session.id, productId });
   return { handled: true, created: true, order, license };
+}
+
+// カート（複数商品まとめ買い）の確定処理。単一経路と同じ不変条件を保つ：
+//   - session_id UNIQUE（putOrder）で二重注文を原子的に防ぐ
+//   - 未知 product が 1 つでも混ざれば「全体」orphan（部分注文を作らない fail-closed）
+//   - 商品ごとに license（license:false は鍵なし）・file 毎に DL grant。order_items は冪等
+async function handleMultiOrder({ session, store, config, now }) {
+  const ids = [...new Set(String(session.metadata.productIds).split(',').map((s) => s.trim()).filter(Boolean))];
+  if (ids.length === 0) {
+    await store.appendEvent({ type: 'orphan_session', sessionId: session.id, reason: 'empty_product_ids' });
+    return { handled: true, orphan: true, sessionId: session.id };
+  }
+  const resolved = ids.map((id) => [id, config.products?.[id]]);
+  if (resolved.some(([, p]) => !p)) {
+    // 1 つでも不明なら部分注文を作らず全体を orphan（突合用に記録）
+    await store.appendEvent({ type: 'orphan_session', sessionId: session.id, productIds: ids.join(',') });
+    return { handled: true, orphan: true, sessionId: session.id };
+  }
+  if (!Number.isInteger(session.amount_total)) {
+    await store.appendEvent({ type: 'invalid_amount', sessionId: session.id });
+    return { handled: true, orphan: true, reason: 'invalid_amount', sessionId: session.id };
+  }
+
+  const order = {
+    id: `ord_${crypto.randomBytes(8).toString('hex')}`,
+    sessionId: session.id,
+    productId: ids[0], // 代表（orders.product_id 単一カラム互換・全商品は order_items 側）
+    email: session.customer_details?.email ?? null,
+    amountTotal: session.amount_total, // JPY ゼロ小数：常に整数（Stripe 合計を信頼）
+    currency: session.currency ?? 'jpy',
+    paidAt: now,
+  };
+  const put = await store.putOrder(order);
+  if (!put.inserted) {
+    // 並行 webhook に負けた側：勝った側の注文を正とする
+    return { handled: true, duplicate: true, order: put.order };
+  }
+
+  for (const [id, product] of resolved) {
+    const licenseKey = product.license !== false ? generateLicenseKey(config.keyPrefix ?? 'KEY') : null;
+    await store.putOrderItem(order.id, { productId: id, licenseKey, issuedAt: now });
+    for (const file of product.files ?? []) {
+      await store.grantDownload(order.id, file.id, config.maxDownloads ?? 5);
+    }
+  }
+  await store.appendEvent({ type: 'order_created', orderId: order.id, sessionId: session.id, productIds: ids.join(',') });
+  return { handled: true, created: true, order };
 }

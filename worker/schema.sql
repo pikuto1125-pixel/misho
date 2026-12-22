@@ -17,6 +17,16 @@ CREATE TABLE IF NOT EXISTS licenses (
   issued_at INTEGER NOT NULL
 );
 
+-- カート（複数商品まとめ買い）：1 注文に複数の (product, license)。
+-- additive のみ（既存 orders/licenses は不変）。既存の単一商品注文は order_items 空 → app が legacy fallback。
+CREATE TABLE IF NOT EXISTS order_items (
+  order_id TEXT NOT NULL REFERENCES orders(id),
+  product_id TEXT NOT NULL,
+  license_key TEXT,
+  issued_at INTEGER NOT NULL,
+  PRIMARY KEY (order_id, product_id)
+);
+
 CREATE TABLE IF NOT EXISTS downloads (
   order_id TEXT NOT NULL REFERENCES orders(id),
   file_id TEXT NOT NULL,

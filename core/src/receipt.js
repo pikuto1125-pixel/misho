@@ -59,6 +59,30 @@ export function buildReceipt({ order, product, seller, now = Date.now() }) {
   };
 }
 
+// カート（複数商品）の領収書 / 適格請求書。明細は商品ごと、税計算は合計（order.amountTotal）から 1 回。
+// 単一商品の buildReceipt と同一構造を返すため renderReceiptHtml / validateReceipt がそのまま使える。
+export function buildReceiptItems({ order, items, seller, now = Date.now() }) {
+  if (!order || !Array.isArray(items) || items.length === 0 || !seller) throw new Error('order/items/seller required');
+  const qualified = Boolean(seller.invoice?.qualified);
+  const regNo = seller.invoice?.registrationNumber ?? null;
+  if (qualified && !/^T\d{13}$/.test(regNo ?? '')) {
+    throw new Error('qualified=true には T+13 桁の登録番号が必要です');
+  }
+  const ratePercent = items[0]?.taxRatePercent ?? 10;
+  const { taxable, tax } = splitTaxIncluded(order.amountTotal, ratePercent, seller.invoice?.rounding ?? 'floor');
+  const issuedAt = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date(now));
+  return {
+    documentType: qualified ? '領収書（適格請求書）' : '領収書',
+    issuer: { name: seller.invoice?.issuerName ?? seller.brandName, registrationNumber: qualified ? regNo : null },
+    issuedAt,
+    recipientName: order.recipientName ?? (order.email ? `${order.email} 様` : '購入者 様'),
+    lines: items.map((it) => ({ description: `${it.name}（電子データの提供）`, amountIncluded: it.amountJpy, ratePercent })),
+    totalsByRate: [{ ratePercent, taxable, tax, total: order.amountTotal }],
+    totalIncluded: order.amountTotal,
+    notes: qualified ? [] : ['発行者は適格請求書発行事業者ではありません（本書は適格請求書ではありません）。'],
+  };
+}
+
 // 適格請求書 6 要件の機械検証。missing が空 = 要件充足。
 export function validateReceipt(receipt) {
   const missing = [];

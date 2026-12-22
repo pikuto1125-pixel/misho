@@ -103,6 +103,94 @@ test('/cancel: 200 + 請求なしの明記', async () => {
   assert.ok(body.includes('請求は発生していません'));
 });
 
+test('storefront GET /: 商品一覧 + 今すぐ購入/カート導線 + legal', async () => {
+  const { app } = makeApp();
+  const res = await app.fetch(new Request('https://store.test/'));
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'text/html; charset=utf-8');
+  const h = await res.text();
+  assert.ok(h.includes('WEBテスト解法の型キット'), '商品名が出る');
+  assert.ok(h.includes('今すぐ購入'), '今すぐ購入ボタン');
+  assert.ok(h.includes('カートに入れる'), 'カート追加ボタン');
+  assert.ok(h.includes("buy('kit'"), '今すぐ購入 onclick');
+  assert.ok(h.includes("addToCart('kit'"), 'カート追加 onclick');
+  assert.ok(h.includes('/legal/tokusho'), '特商法リンク');
+  assert.ok(!h.includes('<script>alert'), '商品名等は esc 済み smoke');
+});
+
+test('storefront カートパネル: カート領域 + まとめ買い導線 + 価格マップ', async () => {
+  const { app } = makeApp();
+  const h = await (await app.fetch(new Request('https://store.test/'))).text();
+  assert.ok(h.includes('id="cart"'), 'カートパネルがある');
+  assert.ok(h.includes('checkoutCart('), 'まとめて購入の導線');
+  assert.match(h, /PRODUCTS\s*=/, 'JS 価格マップ（合計計算用）');
+  assert.ok(h.includes('"kit"'), '価格マップに商品 id');
+});
+
+test('storefront hero: config.storefront.heroImage で hero に水墨画（A案）', async () => {
+  const { app } = makeApp({
+    config: { ...CONFIG, storefront: { shopName: '野鍛冶（Nokaji）', heroImage: 'https://nokaji.jp/assets/forge-hero.webp' } },
+  });
+  const h = await (await app.fetch(new Request('https://store.test/'))).text();
+  assert.ok(h.includes('forge-hero'), 'hero 画像 src が入る');
+  assert.ok(h.includes('class="art"'), 'hero に画像領域 .art');
+  assert.ok(h.includes('野鍛冶（Nokaji）'), '見出しは野鍛冶（A案・wordmark 不変）');
+});
+
+test('storefront /store/: basePath が checkout/legal リンクに反映される', async () => {
+  const { app } = makeApp();
+  const res = await app.fetch(new Request('https://store.test/store/'));
+  assert.equal(res.status, 200);
+  const h = await res.text();
+  assert.ok(h.includes('var BASE="/store"'), 'checkout 先に /store prefix');
+  assert.ok(h.includes('href="/store/legal/tokusho"'), 'legal も /store prefix');
+});
+
+test('storefront 深リンク: 各 pcard に id="p-{productId}" アンカーが出る（診断ページからの着地点）', async () => {
+  const { app } = makeApp();
+  const h = await (await app.fetch(new Request('https://store.test/'))).text();
+  assert.ok(h.includes('id="p-kit"'), '商品 kit のアンカー id（/store/#p-kit で着地）');
+});
+
+test('storefront 計測: config.storefront.gaId があれば GA4 gtag が入る', async () => {
+  const { app } = makeApp({
+    config: { ...CONFIG, storefront: { shopName: '野鍛冶（Nokaji）', gaId: 'G-TESTID123' } },
+  });
+  const h = await (await app.fetch(new Request('https://store.test/'))).text();
+  assert.ok(h.includes('googletagmanager.com/gtag/js?id=G-TESTID123'), 'gtag ローダ src に gaId');
+  assert.ok(h.includes("gtag('config', 'G-TESTID123')"), 'gtag config 呼び出し');
+});
+
+test('storefront 計測: gaId 未設定なら gtag を挿入しない（OSS 汎用・他テナント保護）', async () => {
+  const { app } = makeApp(); // storefront.gaId なし
+  const h = await (await app.fetch(new Request('https://store.test/'))).text();
+  assert.ok(!h.includes('googletagmanager.com/gtag'), 'gaId 無しでは gtag を出さない');
+});
+
+test('/store/thanks: DL・領収書リンクに basePath が付き、実際に解決する（本番 404 回帰）', async () => {
+  // 2026-06-19 実課金テストで発覚: /store/thanks の DL(/dl/..)・領収書(/receipt?..)リンクが
+  // basePath を欠落させ nokaji.jp/dl・/receipt（worker 圏外）を指して 404 になっていた回帰。
+  const { app } = makeApp();
+  await app.fetch(webhookRequest(SESSION));
+
+  const done = await app.fetch(new Request('https://store.test/store/thanks?session_id=cs_test_flow1'));
+  assert.equal(done.status, 200);
+  const doneHtml = await done.text();
+  // リンクは /store プレフィックス付きで生成される
+  assert.ok(doneHtml.includes('href="/store/dl/'), 'DL リンクに /store prefix');
+  assert.ok(doneHtml.includes('/store/receipt?session_id=cs_test_flow1'), '領収書リンクに /store prefix');
+  assert.ok(!/href="\/dl\//.test(doneHtml), '裸の /dl/ リンクは生成されない');
+  assert.ok(!/href="\/receipt\?/.test(doneHtml), '裸の /receipt リンクは生成されない');
+
+  // 生成された両リンクが実際に worker で解決する（404 にならない）
+  const dlPath = doneHtml.match(/href="(\/store\/dl\/[^"]+)"/)[1];
+  const dl = await app.fetch(new Request(`https://store.test${dlPath}`));
+  assert.equal(dl.status, 200, 'DL が /store 経由で 200');
+  const receipt = await app.fetch(new Request('https://store.test/store/receipt?session_id=cs_test_flow1'));
+  assert.equal(receipt.status, 200, '領収書が /store 経由で 200');
+  assert.ok((await receipt.text()).includes('領収書'));
+});
+
 test('購入 → 照会 → DL → 領収書 → 法表記 の一連フロー', async () => {
   const { app } = makeApp();
 
@@ -258,6 +346,29 @@ test('起動時コンプライアンス gate：不備のある legal 設定で�
         files: { get: async () => null },
       }),
     /compliance gate failed/
+  );
+});
+
+test('起動時 gate（B-1 回帰）：商品があるのに legal 設定が無い config はアプリを構築できない（fail-open 封じ）', () => {
+  const { legal, ...noLegal } = CONFIG; // legal を外す（products は残す）
+  assert.throws(
+    () =>
+      createApp({
+        store: new MemoryStore(),
+        config: noLegal,
+        secrets: SECRETS,
+        files: { get: async () => null },
+      }),
+    /config\.legal required/
+  );
+  // 売る商品が無ければ legal 無しでも構築可（特商法の表示義務が生じない）
+  assert.doesNotThrow(() =>
+    createApp({
+      store: new MemoryStore(),
+      config: { ...noLegal, products: {} },
+      secrets: SECRETS,
+      files: { get: async () => null },
+    })
   );
 });
 

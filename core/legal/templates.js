@@ -9,7 +9,7 @@
 //
 // 注意：本テンプレートは一般的な雛形であり、法的助言ではない。
 
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function page(title, bodyHtml) {
   return `<!DOCTYPE html>
@@ -29,12 +29,28 @@ ${bodyHtml}
 export function tokushoHtml(cfg) {
   const s = cfg.seller;
   const onRequest = s.disclosureMode === 'on_request';
+  const substitute = s.disclosureMode === 'platform_substitute';
+  const pf = cfg.platform;
   const disclose = `ご請求があれば遅滞なく開示します。開示をご希望の場合は ${esc(cfg.contactEmail)} までご請求ください。`;
   const sub = cfg.subscription;
+  // 氏名/住所/電話の表示方式を disclosureMode で切替える（消費者庁「通信販売広告Q&A」準拠）：
+  //   full                … 事業者の氏名/住所/電話をそのまま表示
+  //   on_request          … 3項目とも省略し「請求があれば遅滞なく開示」（Q15/Q17）
+  //   platform_substitute … 住所/電話を運営事業者（PF/バーチャルオフィス）の連絡先で代替表示（Q18）。
+  //                         氏名は商号があれば表示、無ければ請求時開示にフォールバック。
+  const nameCell = s.disclosureMode === 'full' ? esc(s.legalName)
+    : substitute ? (s.legalName ? esc(s.legalName) : disclose)
+    : disclose;
+  const addrCell = s.disclosureMode === 'full' ? esc(s.address ?? '')
+    : substitute ? esc(pf?.address ?? '')
+    : disclose;
+  const phoneCell = s.disclosureMode === 'full' ? esc(s.phone ?? '')
+    : substitute ? esc(pf?.phone ?? '')
+    : disclose;
   const rows = [
-    ['販売業者', onRequest ? disclose : esc(s.legalName)],
-    ['所在地', onRequest ? disclose : esc(s.address ?? '')],
-    ['電話番号', onRequest ? disclose : esc(s.phone ?? '')],
+    ['販売業者', nameCell],
+    ['所在地', addrCell],
+    ['電話番号', phoneCell],
     ['メールアドレス', esc(cfg.contactEmail)],
     ['販売 URL', esc(cfg.siteUrl)],
     ['販売価格', '各商品ページに税込価格で表示します。表示価格には消費税が含まれます（消費税は販売価格に内包され、領収書に税率ごとの内訳を記載します）。'],
@@ -55,7 +71,8 @@ export function tokushoHtml(cfg) {
   const body = `
 <p>本表記は特定商取引法（通信販売）に基づくものです。</p>
 <table>${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`).join('\n')}</table>
-${onRequest ? `<p>※ 販売業者の氏名（名称）・住所・電話番号は、特定商取引法の規定に基づき、お客様からのご請求があった場合に遅滞なく電子メール等で開示する方式を採用しています。</p>` : ''}`;
+${onRequest ? `<p>※ 販売業者の氏名（名称）・住所・電話番号は、特定商取引法の規定に基づき、お客様からのご請求があった場合に遅滞なく電子メール等で開示する方式を採用しています。</p>` : ''}
+${substitute ? `<p>※ 所在地および電話番号は、特定商取引法に基づく運用（消費者庁「通信販売広告Q&A」Q18）に従い、本サービスの運営事業者（${esc(pf?.operatorName ?? '')}）の連絡先を代替表示しています。運営事業者は販売業者の現住所および本人名義の電話番号を把握しており、販売業者と確実に連絡が取れる状態を維持しています。${s.legalName ? '' : '販売業者の氏名（名称）、'}販売業者本人の連絡先について開示のご請求があった場合は、${esc(cfg.contactEmail)} 宛のご連絡により遅滞なく開示します。</p>` : ''}`;
   return page('特定商取引法に基づく表記', body);
 }
 
@@ -117,9 +134,23 @@ export function generateLegalDocs(cfg) {
     if (!cfg?.[k]) throw new Error(`config.${k} は必須です`);
   }
   if (!cfg.seller) throw new Error('config.seller は必須です');
-  if (cfg.seller.disclosureMode !== 'on_request') {
+  const VALID_MODES = ['full', 'on_request', 'platform_substitute'];
+  const mode = cfg.seller.disclosureMode ?? 'on_request';
+  if (!VALID_MODES.includes(mode)) {
+    throw new Error(`seller.disclosureMode は ${VALID_MODES.join(' / ')} のいずれかです（受領: ${JSON.stringify(cfg.seller.disclosureMode)}）`);
+  }
+  if (mode === 'full') {
     for (const k of ['legalName', 'address', 'phone']) {
       if (!cfg.seller[k]) throw new Error(`disclosureMode=full では seller.${k} が必須です（氏名は戸籍上の氏名 or 商業登記簿の商号。屋号のみは不可）`);
+    }
+  } else if (mode === 'platform_substitute') {
+    // Q18 の代替表示は個人事業者向けの運用（法人は対象外）
+    if (cfg.seller.entityType === 'corporation') {
+      throw new Error('disclosureMode=platform_substitute は個人事業者向けの運用です（消費者庁Q&A Q18）。法人は disclosureMode=full 等を使用してください');
+    }
+    if (!cfg.platform) throw new Error('disclosureMode=platform_substitute では config.platform が必須です（運営事業者の連絡先を代替表示します・消費者庁Q&A Q18）');
+    for (const k of ['operatorName', 'address', 'phone']) {
+      if (!cfg.platform[k]) throw new Error(`disclosureMode=platform_substitute では platform.${k} が必須です（PF/バーチャルオフィス運営事業者の連絡先）`);
     }
   }
   return {
