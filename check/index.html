@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- 貼り付けられた文章を外に送れないようにする。通信もフォームの送信も、ブラウザが止める -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>特商法表記の書きもれを調べる｜実生（Misho）</title>
+<meta name="description" content="「特定商取引法に基づく表記」のページを貼り付けると、法律と Stripe が求める項目のうち、書かれていないものがわかります。貼り付けた文章は、ブラウザの外に出ません。">
+<meta property="og:type" content="website">
+<meta property="og:title" content="特商法表記の書きもれを調べる">
+<meta property="og:description" content="あなたのページを貼り付けると、法律と Stripe が求める項目のうち、書かれていないものがわかります。">
+<meta name="theme-color" content="#d8e3e6">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<noscript>このページは、JavaScript を使って読み取ります。ブラウザの設定で有効にしてください。</noscript>
+<main>
+  <section class="intro">
+    <h1>特商法表記の<wbr>書きもれを調べる</h1>
+    <p>ネットで物を売るなら必要な「特定商取引法に基づく表記」。あなたのページを貼り付けると、表が埋まります。埋まらなかった欄が、書きもれです。</p>
+
+    <div class="field">
+      <label for="source">あなたのページの文章</label>
+      <button type="button" id="clear" class="quiet" hidden>消す</button>
+    </div>
+    <textarea id="source" rows="7" spellcheck="false" autocomplete="off" placeholder="ページを開いて、すべて選択してコピーし、ここに貼り付けてください" aria-describedby="privacy"></textarea>
+    <div class="actions">
+      <button type="button" id="paste" hidden>コピーした内容を貼り付ける</button>
+      <button type="button" id="sample" class="quiet">見本で試す</button>
+    </div>
+    <p id="privacy" class="small">貼り付けた文章は、このブラウザの中だけで読み取ります。どこにも送りません。</p>
+  </section>
+
+  <section class="sheet" id="sheet" aria-labelledby="sheet-title">
+    <h2 id="sheet-title">特定商取引法に基づく表記</h2>
+    <p id="summary" role="status"></p>
+    <table>
+      <thead class="sr"><tr><th scope="col">項目</th><th scope="col">書いてある内容</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p class="small">書いてあるかどうかを機械で見ています。内容が事実か、条件が適法かは判断しません。画像の中の文字は読めません。</p>
+  </section>
+</main>
+
+<footer>
+  <p>項目は、<a href="https://www.no-trouble.caa.go.jp/what/mailorder/">消費者庁の特定商取引法ガイド</a>と、<a href="https://support.stripe.com/questions/how-to-create-and-display-a-commerce-disclosure-page?locale=ja-JP">Stripe の案内</a>をもとにしています。</p>
+  <p>読み取りが違っていたら、<a href="https://github.com/pikuto1125-pixel/misho/issues/new?template=checker_misread.yml">教えてください</a>。サイトのアドレスから調べるコマンドと、このページのコードは <a href="https://github.com/pikuto1125-pixel/misho">GitHub</a> にあります。</p>
+</footer>
+</body>
+</html>

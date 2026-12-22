@@ -9,6 +9,7 @@ The checks can now be used without a Misho store. Nothing changes for an existin
 ### Added
 
 - `misho check <url>`: finds a site's 特定商取引法 disclosure page, reads it, and lists the items the law or Stripe asks for that are missing or need a look. Run it with `npx github:pikuto1125-pixel/misho check https://example.com`. It also reads saved HTML, copied text and standard input, and `--json` prints the details.
+- A page in `check/` that does the same for text pasted into a browser, with nothing to install. The text never leaves the browser.
 - A check that a site using Google Analytics says so in its privacy policy.
 - `misho_check_page`, the same check in the MCP server, for an address or pasted text.
 - An issue form for pages the checker misreads.

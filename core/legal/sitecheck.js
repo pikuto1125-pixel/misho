@@ -90,7 +90,7 @@ const usesAnalytics = (html) => /googletagmanager\.com\/gtag\/js\?id=(?:G|UA)-|g
 // Google アナリティクスの利用規約（第 7 条）は、利用していることとデータの扱いの開示を求めている
 async function checkAnalytics(pages, fetchImpl) {
   if (!pages.some((p) => usesAnalytics(p.html))) return null;
-  const item = { id: 'ANALYTICS', name: 'Google アナリティクスの開示', by: ['google'], value: '' };
+  const item = { id: 'ANALYTICS', name: 'Google アナリティクスの開示', by: ['google'], how: 'プライバシーポリシーに、利用していることとデータの扱いを書きます', value: '' };
   const url = pages.flatMap((p) => linksTo(p, /プライバシー|個人情報|privacy/i, /privacy/i))[0];
   if (!url) return { ...item, status: 'review', note: 'Google アナリティクスを使っていますが、プライバシーポリシーへのリンクが見つかりません' };
   let html;

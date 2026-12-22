@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { checkDisclosure, DISCLOSURE_ITEM_IDS, itemsOf } from '../legal/disclosure.js';
+import { checkDisclosure, DISCLOSURE_ITEMS, itemsOf } from '../legal/disclosure.js';
 import { labelKey } from '../legal/pagetext.js';
 import { generateLegalDocs } from '../legal/templates.js';
 
@@ -199,7 +199,7 @@ test('支払時期と引渡時期: 方法だけで、時期が読み取れなけ
   assert.equal(pay('支払方法・時期', 'クレジットカード（ご注文時）'), 'ok');
   assert.equal(pay('支払方法・時期', 'クレジットカード'), 'review');
   assert.equal(pay('支払方法', 'クレジットカード（ご注文時に決済）'), 'ok');
-  assert.equal(pay('支払方法', '銀行振込（前払い）'), 'ok');
+  for (const s of ['銀行振込（前払い）', 'クレジットカード（ご注文時）', '代金引換（商品お届け時）']) assert.equal(pay('支払方法', s), 'ok', s);
   assert.equal(pay('支払方法', 'クレジットカード'), 'missing');
   // 「いつ案内するか」や「手続きの画面」の話は、支払いの時期ではない
   for (const s of ['銀行振込（お申し込み後に振込先をご案内します）', '実際に利用できる支払方法は、購入画面に表示します']) assert.equal(pay('支払方法', s), 'missing', s);
@@ -303,10 +303,16 @@ test('Misho が作る特商法表記は、どの表示方式でも「見つか�
 
 test('結果には、すべての検査項目が決まった順で入る', () => {
   const ids = checkDisclosure('').items.map((i) => i.id);
-  assert.deepEqual(ids, DISCLOSURE_ITEM_IDS.filter((id) => id !== 'KONBINI'));
+  assert.deepEqual(ids, DISCLOSURE_ITEMS.map((i) => i.id).filter((id) => id !== 'KONBINI'));
   assert.equal(checkDisclosure('').ok, false);
   assert.equal(checkDisclosure('').recognized, 0);
   assert.equal(checkDisclosure(table(rowsOf())).recognized, 8);
+});
+
+test('読み取った内容は、ページに書いてあるとおりに返す', () => {
+  assert.equal(withRow('PAYMENT_METHOD', 'クレジットカード（ＶＩＳＡ）<br>銀行振込').value, 'クレジットカード（ＶＩＳＡ）');
+  assert.equal(withRow('PAYMENT_METHOD', '').value, '');
+  for (const i of checkDisclosure('').items) assert.ok(i.name && i.how && i.by.length, i.id);
 });
 
 test('壊れた HTML や、わざと重くした入力でも、止まらずに終わる', () => {
