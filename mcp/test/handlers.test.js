@@ -109,6 +109,17 @@ test('misho_compliance_check：販売に使う商品と計測の設定まで検�
   }
 });
 
+test('misho_check_page：公開中のページも、貼り付けた文章も調べる', async () => {
+  const page = '<title>特定商取引法に基づく表記</title><dl><dt>販売業者</dt><dd>山田花子</dd><dt>所在地</dt><dd>東京都千代田区架空町1-1</dd><dt>お支払い方法</dt><dd>クレジットカード</dd><dt>返品</dt><dd>不可</dd></dl>';
+  const h = createMcpHandlers({ fetchImpl: async () => new Response(page, { headers: { 'content-type': 'text/html' } }) });
+  for (const args of [{ url: 'https://shop.example/law' }, { text: page }]) {
+    const { content, isError } = await h.callTool('misho_check_page', args);
+    assert.ok(!isError, content[0].text);
+    assert.match(content[0].text, /❌ 見つからない \d+ 件\n {2}電話番号/);
+  }
+  for (const args of [undefined, {}, { url: 'https://shop.example/', text: page }, { url: 'file:///etc/passwd' }]) assert.equal((await h.callTool('misho_check_page', args)).isError, true);
+});
+
 test('MCP JSON-RPC：initialize / tools/list / tools/call / 不明 method', async () => {
   const h = createMcpHandlers({
     baseUrl: 'https://w.test',
@@ -122,7 +133,7 @@ test('MCP JSON-RPC：initialize / tools/list / tools/call / 不明 method', asyn
   const list = await handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, h);
   assert.deepEqual(
     list.result.tools.map((t) => t.name),
-    ['misho_sales_summary', 'misho_list_orders', 'misho_compliance_check']
+    ['misho_sales_summary', 'misho_list_orders', 'misho_compliance_check', 'misho_check_page']
   );
 
   const call = await handleRpc(
