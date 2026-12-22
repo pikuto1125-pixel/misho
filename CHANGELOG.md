@@ -2,6 +2,17 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Until 1.0, a minor version may change the config format; the upgrade steps are listed here.
 
+## 0.3.0 (2026-12-23)
+
+The checks can now be used without a Misho store. Nothing changes for an existing store, and there is nothing to do when upgrading from 0.2.0.
+
+### Added
+
+- `misho check <url>`: finds a site's 特定商取引法 disclosure page, reads it, and lists the items the law or Stripe asks for that are missing or need a look. Run it with `npx github:pikuto1125-pixel/misho check https://example.com`. It also reads saved HTML, copied text and standard input, and `--json` prints the details.
+- A check that a site using Google Analytics says so in its privacy policy.
+- `misho_check_page`, the same check in the MCP server, for an address or pasted text.
+- An issue form for pages the checker misreads.
+
 ## 0.2.0 (2026-12-23)
 
 The first version with a storefront. It also fixes several cases where a customer could pay and not receive the order, or where a store could publish something untrue about itself.

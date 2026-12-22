@@ -5,3 +5,4 @@ worker/config.json
 *.local
 .env
 .dev.vars
+*.tgz

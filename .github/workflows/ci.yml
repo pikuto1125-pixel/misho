@@ -33,6 +33,12 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm test
       - run: npm run check
+      # npx で実行したときと同じ形（同梱されるファイルだけ）で動くか
+      - name: Run the packed command
+        shell: bash
+        run: |
+          npm pack
+          npx --yes --package="./$(ls misho-*.tgz)" -- misho check worker/config.example.json
 
   purchase-flow:
     name: Purchase flow in the Workers runtime

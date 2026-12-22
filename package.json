@@ -1,8 +1,8 @@
 {
   "name": "misho",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "Sell digital products from your own Stripe account in Japan: checkout, license keys, downloads, receipts and machine-checked legal pages, on Cloudflare Workers.",
+  "description": "Sell digital products from your own Stripe account in Japan: checkout, license keys, downloads, receipts and machine-checked legal pages, on Cloudflare Workers. Includes a checker for any store's disclosure page.",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -23,6 +23,16 @@
     "license-key",
     "compliance",
     "mcp"
+  ],
+  "bin": {
+    "misho": "bin/misho.mjs"
+  },
+  "files": [
+    "bin/",
+    "core/legal/",
+    "core/src/",
+    "CHANGELOG.md",
+    "README.ja.md"
   ],
   "engines": {
     "node": ">=22.13"
