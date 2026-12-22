@@ -1,7 +1,9 @@
 // MCP ツール実装（transport 非依存・テスト可能）
-// 接続先 = デプロイ済み worker の管理 API（Bearer ADMIN_TOKEN）+ ローカル config の機械チェック
+// 接続先 = デプロイ済み worker の管理 API（Bearer ADMIN_TOKEN）+ ローカル config と、公開中の特商法表記のページの機械チェック
 import { readFile } from 'node:fs/promises';
-import { complianceReport } from '../../core/legal/report.js';
+import { checkDisclosure } from '../../core/legal/disclosure.js';
+import { complianceReport, disclosureReport } from '../../core/legal/report.js';
+import { checkSite } from '../../core/legal/sitecheck.js';
 
 const yen = (n) => `¥${Number(n).toLocaleString('ja-JP')}`;
 
@@ -55,6 +57,21 @@ export function createMcpHandlers({ baseUrl, adminToken, configPath, fetchImpl =
       async run() {
         if (!configPath) throw new Error('MISHO_CONFIG（config.json への path）が未設定です');
         return complianceReport(JSON.parse(await readFile(configPath, 'utf8'))).text;
+      },
+    },
+    {
+      name: 'misho_check_page',
+      description: '特商法表記のページに、特定商取引法と Stripe が求める項目が書いてあるかを調べる（Misho で作った店でなくてもよい）。url を渡すとサイトから探し、text を渡すと貼り付けた文章や HTML を調べる',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          url: { type: 'string', description: 'サイトのトップページか、特商法表記のページのアドレス' },
+          text: { type: 'string', description: 'ページの文章か HTML（JavaScript で表示するページなど、url で読めないとき）' },
+        },
+      },
+      async run({ url, text } = {}) {
+        if (Boolean(url) === Boolean(text)) throw new Error('url か text の、どちらか一方を指定してください');
+        return disclosureReport(text ? checkDisclosure(text) : await checkSite(url, { fetchImpl }));
       },
     },
   ];

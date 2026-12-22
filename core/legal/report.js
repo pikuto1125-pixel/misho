@@ -1,8 +1,10 @@
-// 店の設定に対する機械チェックの結果を、人が読める文章にする（CLI と MCP で共用）
+// 機械チェックの結果を、人が読める文章にする（CLI と MCP で共用）
 import { generateLegalDocs } from './templates.js';
 import { runComplianceChecklist } from './checklist.js';
 import { legalConfigFrom } from './config.js';
+import { SOURCES } from './disclosure.js';
 
+// 店の設定（config.json）のチェック
 export function complianceReport(config) {
   const cfg = legalConfigFrom(config);
   if (!cfg) return { ok: false, text: '🔴 config.legal がありません（特商法表記・利用規約・プライバシーポリシーの無い店は起動できません）' };
@@ -18,4 +20,24 @@ export function complianceReport(config) {
     ...[...result.failures, ...result.configFindings].map((f) => `- [${f.severity}] ${f.id}: ${f.message}`),
   ];
   return { ok: result.ok, text: lines.join('\n') };
+}
+
+// 公開中の特商法表記のページのチェック（checkDisclosure / checkSite の結果）
+export function disclosureReport({ items, title, url, from }) {
+  const of = (status) => items.filter((i) => i.status === status);
+  const wants = (i) => `（${i.by.map((k) => SOURCES[k].name).join('・')}）`;
+  const section = (heading, list, line) => (list.length ? [`${heading} ${list.length} 件`, ...list.map(line), ''] : []);
+  const missing = of('missing');
+  const review = of('review');
+  return [
+    [title, url].filter(Boolean).join('\n'),
+    ...(from ? [`（${from} からリンクをたどりました）`] : []),
+    '',
+    ...section('❌ 見つからない', missing, (i) => `  ${i.name}${wants(i)}\n    ${i.note}`),
+    ...section('⚠️ 確認が必要', review, (i) => `  ${i.name}${wants(i)}\n    ${i.note}`),
+    ...section('✅ 書いてある', of('ok'), (i) => `  ${i.name}${i.note ? ` … ${i.note}` : ''}`),
+    ...section('➖ 当てはまる場合だけ必要', of('na'), (i) => `  ${i.name} … ${i.note}`),
+    '書いてあるかどうかを機械で見た結果です。内容が事実か、条件が適法かは判断していません。',
+    ...[...new Set(items.flatMap((i) => i.by))].map((k) => `  ${SOURCES[k].name}: ${SOURCES[k].url}`),
+  ].join('\n');
 }

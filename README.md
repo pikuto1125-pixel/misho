@@ -21,6 +21,42 @@ AI coding tools have made it realistic for one person to build something worth p
 
 These requirements can be checked the way tests are checked. Misho does that, and refuses to start while something required is missing.
 
+## Check a page you already have
+
+You don't need a Misho store for this. Give the checker any site that sells in Japan; it finds the 特定商取引法 page, reads it, and lists what the law or Stripe asks for that isn't there:
+
+```sh
+npx github:pikuto1125-pixel/misho check https://example.com
+```
+
+You need Node.js 22.13 or later and Git. The report is in Japanese. This one says that the phone number is missing, that the price doesn't say whether it includes tax, and that the page doesn't say what happens when a product is defective:
+
+```text
+特定商取引法に基づく表記
+https://example.com/law
+
+❌ 見つからない 1 件
+  電話番号（特定商取引法・Stripe）
+    見つかりません
+
+⚠️ 確認が必要 2 件
+  販売価格（特定商取引法・Stripe）
+    税込かどうかが書かれていません
+  返品・キャンセル（特定商取引法・Stripe）
+    商品に不備があった場合の扱いが読み取れません（Stripe は、商品に不備がある場合とない場合を分けて書くよう求めています）
+
+✅ 書いてある 10 件
+  …
+```
+
+- **It reads the layouts people really use:** tables, definition lists, headings, and plain `label: value` lines. The wording it recognises was tuned on more than 400 public disclosure pages.
+- **It can read a file instead of a site.** Pass a saved HTML page or text you copied from the browser, or `-` for standard input. Pages drawn by JavaScript have to be checked this way.
+- **It fits into CI.** The exit code is 0 when nothing is missing, 1 when something is, and 2 when the page couldn't be checked. `--json` prints the details.
+- **It only reads.** It opens the address you give and at most a few pages linked from it, and sends nothing anywhere else.
+- **It checks what is written, not whether it is true or lawful.** Anything a machine can't settle is marked "needs a look" instead of "missing".
+
+If it misreads your page, [tell us](https://github.com/pikuto1125-pixel/misho/issues/new?template=checker_misread.yml). Each report becomes a test.
+
 ## What you get
 
 | | |
@@ -31,7 +67,7 @@ These requirements can be checked the way tests are checked. Misho does that, an
 | **Receipts** | Dated on the day of purchase, in qualified-invoice format if you are registered |
 | **Legal pages** | The 特定商取引法 disclosure, terms of service and privacy policy, plus the delivery and refund terms on the payment screen |
 | **Checks** | 21 checks on the documents and 12 on the configuration. Serious problems stop the store from starting |
-| **Agent tools** | An MCP server for sales, orders and compliance checks, and a setup guide written for coding agents |
+| **Agent tools** | An MCP server for sales, orders and compliance checks (your own store or any page), and a setup guide written for coding agents |
 
 Everything a customer sees is in Japanese.
 
@@ -121,7 +157,7 @@ claude mcp add \
 
 ## How the checks work
 
-Every document check has a test that removes the wording it looks for and confirms that the gap is caught. A check without such a test fails the build.
+These are the checks on a Misho store. Every document check has a test that removes the wording it looks for and confirms that the gap is caught. A check without such a test fails the build.
 
 | Checks | What they cover | Where they come from |
 |---|---|---|
@@ -130,6 +166,8 @@ Every document check has a test that removes the wording it looks for and confir
 | K9 | The person responsible for operations | [Stripe's guide to the disclosure page](https://support.stripe.com/questions/how-to-create-and-display-a-commerce-disclosure-page) |
 | P6 | Disclosure of Google Analytics, when it is switched on | [Google Analytics terms](https://marketingplatform.google.com/about/analytics/terms/us/) |
 | C1–C12 | Settings that would fail only after a customer has paid, and settings that raise the risk of disputes or a frozen account | [Stripe documentation](https://docs.stripe.com/) and this code |
+
+The [page checker](#check-a-page-you-already-have) uses the Consumer Affairs Agency guide, Stripe's guide and the Google Analytics terms from this table. Its tests write the same page in many layouts and remove one item at a time.
 
 Passing the checks is not legal advice, and it doesn't guarantee that Stripe will approve an account.
 

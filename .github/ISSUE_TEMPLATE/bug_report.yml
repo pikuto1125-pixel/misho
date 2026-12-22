@@ -25,7 +25,7 @@ body:
     attributes:
       label: Version / 版
       description: "Open /healthz on your store, or check package.json. 店の /healthz か package.json で確認できます。"
-      placeholder: 0.2.0
+      placeholder: 0.3.0
     validations:
       required: true
   - type: input

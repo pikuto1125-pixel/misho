@@ -6,6 +6,10 @@ Issues and pull requests are welcome in Japanese or English. 日本語で大丈�
 
 If Stripe asked you to change something on your site, please [open a review feedback issue](https://github.com/pikuto1125-pixel/misho/issues/new?template=review_feedback.yml). You don't need to write code. Leave out your name, address and account ID.
 
+## Tell us about a page the checker misread
+
+If `misho check` says something is missing when it's there, or misses a gap, [open a misread report](https://github.com/pikuto1125-pixel/misho/issues/new?template=checker_misread.yml). The wording of the label and how the page is laid out are enough; you don't have to name the site.
+
 ## Change the code
 
 You need Node.js 22.13 or later. There is nothing to install.
@@ -29,6 +33,10 @@ Some things to know before you start:
 2. Make the generator in `core/legal/templates.js` produce the required wording.
 3. Add a mutation to `core/test/legal.test.js` that removes the wording. The tests fail if a check has no mutation.
 4. Add the source to the table in both READMEs.
+
+### Change the page checker
+
+The items are in `core/legal/disclosure.js`. Reproduce the misread in `core/test/disclosure.test.js` first, with an invented page. Items are "missing" only when that is certain, and "needs a look" when a person has to decide.
 
 ### Change the database
 

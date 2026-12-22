@@ -1,0 +1,26 @@
+name: The checker misread a page / 特商法ページの読み取りが違う
+description: "`misho check` got something wrong. あるのに「見つからない」と出る、ないのに気づかない、など。"
+labels: [compliance-check]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        You don't have to name the site. Please leave out names, addresses and phone numbers.
+        サイト名は書かなくて大丈夫です。氏名・住所・電話番号は書かないでください。
+  - type: textarea
+    id: result
+    attributes:
+      label: What did it say, and what is right? / 何と出て、正しくはどうですか
+      placeholder: 「支払時期」が見つからないと出るが、「お支払いについて」の欄に「ご注文時」と書いてある
+    validations:
+      required: true
+  - type: textarea
+    id: part
+    attributes:
+      label: That part of the page / ページのその部分
+      description: The label and a few words around it, or the HTML with the content replaced. 項目名とその周り。HTML なら、内容を伏せて貼ってください。
+      render: html
+  - type: input
+    id: url
+    attributes:
+      label: Address (optional) / アドレス（任意）

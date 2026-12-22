@@ -8,6 +8,7 @@ Misho is a small store for selling digital products in Japan: Stripe Checkout, l
 npm test         # all unit and integration tests, no install needed (Node.js 22.13+)
 npm run check    # check worker/config.json, or the example config if there is none
 npm run smoke    # a full purchase in the Workers runtime, with local D1 and R2
+node bin/misho.mjs check page.html    # check a disclosure page Misho didn't write
 ```
 
 Run `npm test` before you finish. Run `npm run smoke` as well if you changed `core/` or `worker/`.
@@ -16,6 +17,7 @@ Run `npm test` before you finish. Run `npm run smoke` as well if you changed `co
 
 - `core/src/`: checkout parameters, webhook handling, licence keys, download tokens, receipts. Pure functions, no Cloudflare APIs.
 - `core/legal/`: document templates, the checklist, and the config they read.
+- `bin/misho.mjs`, `core/legal/disclosure.js` (the items), `pagetext.js` (HTML or text to labels and values) and `sitecheck.js` (finding the page on a site): the checker for pages Misho didn't write. `disclosure.js` and `pagetext.js` use no Node.js APIs.
 - `worker/src/app.js`: routes. Everything outside is passed in, so tests use an in-memory store.
 - `worker/src/storefront.js`: the product page. `worker/src/d1store.js`: the database adapter.
 - `worker/migrations/`: the database schema.
@@ -30,6 +32,8 @@ Run `npm test` before you finish. Run `npm run smoke` as well if you changed `co
 - Amounts are integers in yen. Never use floating point for money.
 - Catch a bad setting when the store starts, not after a customer has paid. Add a check in `lintSellerConfig`.
 - A compliance check needs a named source and a mutation test. Never weaken one to get a green build.
+- In the page checker, say "missing" only when a machine can be sure. Otherwise say "needs a look". It reads strangers' HTML, so every pattern must stay fast on hostile input.
+- Never commit someone's real page as a test fixture. Write one with an invented name, a `.example` address and a phone number starting with 03-9999.
 - `MemoryStore` and `D1Store` must behave the same. Change both.
 - Never edit a migration that has been released.
 - Escape every configured value that goes into HTML.
