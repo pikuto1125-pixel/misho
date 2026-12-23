@@ -221,7 +221,7 @@ const ITEMS = [
       if (v.some((s) => ON_REQUEST_LOOSE.test(s))) return NEEDS_CHIKANAKU;
       const contact = labelled('phone', (l) => isPhone(l) || /連絡先/.test(l));
       if (contact.some((e) => e.image && (isPhone(e.label) || BLANK.test(e.value)))) return REVIEW('番号は画像で表示されているようです。ページに出ているか、目で確かめてください', '');
-      if (host === 'BASE') return REVIEW('BASE は番号を画像で表示するので、コピーした文章からは読み取れません。ページに出ているか、目で確かめてください', '');
+      if (host === 'BASE') return REVIEW('BASE は番号を画像で表示するので、文字としては読み取れません。ページに出ているか、目で確かめてください', '');
       if (v.length) return REVIEW('電話番号として読み取れません。番号を載せるか、「請求があれば遅滞なく開示します」と書いてください');
       return absent('phone', { labelTest: isPhone });
     },
