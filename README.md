@@ -51,6 +51,7 @@ https://example.com/law
 ```
 
 - **It reads the layouts people really use:** tables, definition lists, headings, and plain `label: value` lines. The wording it recognises was tuned on more than 400 public disclosure pages.
+- **It works on shop services too.** It was tried on 30 live shops on BASE, STORES, Shopify and Color Me Shop. BASE draws the phone number as an image, so the checker asks you to look at it yourself. On BASE and STORES it leaves out what only Stripe asks for; elsewhere, `--no-stripe` does the same.
 - **It can read a file instead of a site.** Pass a saved HTML page or text you copied from the browser, or `-` for standard input. Pages drawn by JavaScript have to be checked this way.
 - **It fits into CI.** The exit code is 0 when nothing is missing, 1 when something is, and 2 when the page couldn't be checked. `--json` prints the details.
 - **It only reads.** It opens the address you give and at most a few pages linked from it, and sends nothing anywhere else.

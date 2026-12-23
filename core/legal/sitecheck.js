@@ -103,15 +103,15 @@ async function checkAnalytics(pages, fetchImpl) {
   return { ...item, status: 'review', note: `Google アナリティクスを使っていますが、プライバシーポリシーに記載が見つかりません（${url}）` };
 }
 
-const isDisclosurePage = (result) => result.recognized >= ENOUGH && result.items.find((i) => i.id === 'TITLE').status === 'ok';
+const isDisclosurePage = (result) => result.recognized >= ENOUGH && result.items.find((i) => i.id === 'TITLE')?.status !== 'review'; // BASE と STORES の店では、見出しの項目が無い
 
 // 指定されたページが特商法表記でなければ、そこからリンクをたどって探す。
 // 戻り値は checkDisclosure の結果に、調べたページの url と、リンク元の from（直接指定なら null）を足したもの
-export async function checkSite(target, { fetchImpl = fetch } = {}) {
+export async function checkSite(target, { fetchImpl = fetch, stripe } = {}) {
   if (!/^https?:$/.test(URL.parse(target)?.protocol)) throw new Error(`サイトのアドレス（https://…）を指定してください: ${target}`);
   const read = async (url) => {
     const page = await getPage(url, fetchImpl);
-    const result = checkDisclosure(page.html);
+    const result = checkDisclosure(page.html, { stripe });
     return { ...page, result, links: result.links };
   };
   const first = await read(target);

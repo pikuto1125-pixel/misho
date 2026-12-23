@@ -67,11 +67,12 @@ export function createMcpHandlers({ baseUrl, adminToken, configPath, fetchImpl =
         properties: {
           url: { type: 'string', description: 'サイトのトップページか、特商法表記のページのアドレス' },
           text: { type: 'string', description: 'ページの文章か HTML（JavaScript で表示するページなど、url で読めないとき）' },
+          stripe: { type: 'boolean', description: '自分の Stripe アカウントで決済を受けているか。false にすると、Stripe だけが求める項目を外す。省くと、BASE と STORES の店のページだけ false とみなす' },
         },
       },
-      async run({ url, text } = {}) {
+      async run({ url, text, stripe } = {}) {
         if (Boolean(url) === Boolean(text)) throw new Error('url か text の、どちらか一方を指定してください');
-        return disclosureReport(text ? checkDisclosure(text) : await checkSite(url, { fetchImpl }));
+        return disclosureReport(text ? checkDisclosure(text, { stripe }) : await checkSite(url, { fetchImpl, stripe }));
       },
     },
   ];

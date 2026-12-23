@@ -33,6 +33,19 @@ test('HTML と文章の両方を受け取ったら、よく読み取れたほう
   assert.deepEqual(ids(look(SAMPLE, '<p>空の HTML</p>').missing), ['PHONE']);
 });
 
+test('Stripe を使っていないと選ぶと、Stripe だけが求める項目が消える。BASE の店のページでは、選ばなくても消える', () => {
+  const rows = (r) => ids(r.rows);
+  assert.ok(rows(look('')).includes('EMAIL') && look('').stripe);
+  const guide = look('', '', { stripe: false });
+  assert.deepEqual([guide.stripe, rows(guide).includes('EMAIL'), rows(guide).includes('RESPONSIBLE_PERSON')], [false, false, true]); // 責任者の氏名は、法人なら法律でも必要
+  const off = look(SAMPLE, '', { stripe: false });
+  assert.deepEqual([rows(off).includes('EMAIL'), ids(off.review), off.note], [false, ['PRICE'], '']);
+  const shop = `${SAMPLE}\n事業者の連絡先\n営業時間・ショップ情報など\n`;
+  assert.deepEqual([look(shop).stripe, rows(look(shop)).includes('EMAIL')], [false, false]);
+  assert.match(look(shop).note, /BASE の店/);
+  assert.deepEqual([look(shop, '', { stripe: true }).note, rows(look(shop, '', { stripe: true })).includes('EMAIL')], ['', true]);
+});
+
 test('ページは、外部のファイルを読み込まず、通信もしない', () => {
   const html = read('check/index.html');
   const policy = /Content-Security-Policy" content="([^"]+)"/.exec(html)[1];

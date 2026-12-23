@@ -24,7 +24,7 @@ function row({ id, name, by, how, status, note, value }, index) {
   } else {
     cell.append(el('span', 'guide', how));
   }
-  const heading = el('th', '', name, el('span', 'by', by.map((k) => SOURCES[k].name).join('・')));
+  const heading = el('th', '', name, ' ', el('span', 'by', by.map((k) => SOURCES[k].name).join('・')));
   heading.scope = 'row';
   const line = el('tr', status ?? '', heading, cell);
   line.id = id;
@@ -36,10 +36,15 @@ function row({ id, name, by, how, status, note, value }, index) {
 const jump = (label, items) =>
   items.length ? [el('span', '', `${label}: `, ...items.flatMap(({ id, name }, k) => [k ? '、' : '', Object.assign(el('a', '', name), { href: `#${id}` })]))] : [];
 
+let pasted = [''];
+let chosen; // Stripe を使っているかを、利用者が自分で選んだときだけ入る
+
 function show(text, html) {
-  const { message, missing, review, rows } = look(text, html);
+  pasted = [text, html];
+  const { message, note, stripe, missing, review, rows } = look(text, html, { stripe: chosen });
+  $('stripe').checked = stripe;
   $('rows').replaceChildren(...rows.map(row));
-  $('summary').replaceChildren(message, ...jump('未記入の欄', missing), ...jump('確認する欄', review));
+  $('summary').replaceChildren(message, ...jump('未記入の欄', missing), ...jump('確認する欄', review), ...(note ? [el('span', 'small', note)] : []));
   $('clear').hidden = !text;
 }
 
@@ -57,6 +62,10 @@ source.addEventListener('paste', (event) => {
   fill(text, event.clipboardData.getData('text/html'));
 });
 source.addEventListener('input', () => show(source.value));
+$('stripe').addEventListener('change', () => {
+  chosen = $('stripe').checked;
+  show(...pasted);
+});
 $('sample').addEventListener('click', () => fill(SAMPLE));
 $('clear').addEventListener('click', () => {
   source.value = '';

@@ -12,6 +12,7 @@ The checks can now be used without a Misho store. Nothing changes for an existin
 - A page in `check/` that does the same for text pasted into a browser, with nothing to install. The text never leaves the browser.
 - A check that a site using Google Analytics says so in its privacy policy.
 - `misho_check_page`, the same check in the MCP server, for an address or pasted text.
+- The checker reads the pages of shops on BASE, STORES, Shopify and Color Me Shop. What only Stripe asks for is left out for shops on BASE and STORES, and can be left out for any other shop: `--no-stripe` on the command line, `stripe: false` in the MCP tool, a checkbox on the page.
 - An issue form for pages the checker misreads.
 
 ## 0.2.0 (2026-12-23)

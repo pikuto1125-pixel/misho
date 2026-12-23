@@ -116,6 +116,8 @@ test('misho_check_page：公開中のページも、貼り付けた文章も調�
     const { content, isError } = await h.callTool('misho_check_page', args);
     assert.ok(!isError, content[0].text);
     assert.match(content[0].text, /❌ 見つからない \d+ 件\n {2}電話番号/);
+    assert.match(content[0].text, /メールアドレス/);
+    assert.doesNotMatch((await h.callTool('misho_check_page', { ...args, stripe: false })).content[0].text, /メールアドレス/);
   }
   for (const args of [undefined, {}, { url: 'https://shop.example/', text: page }, { url: 'file:///etc/passwd' }]) assert.equal((await h.callTool('misho_check_page', args)).isError, true);
 });
