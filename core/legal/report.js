@@ -23,13 +23,14 @@ export function complianceReport(config) {
 }
 
 // 公開中の特商法表記のページのチェック（checkDisclosure / checkSite の結果）
-export function disclosureReport({ items, title, url, from }) {
+export function disclosureReport({ items, title, url, from, host, stripe = true }) {
   const of = (status) => items.filter((i) => i.status === status);
   const wants = (i) => `（${i.by.map((k) => SOURCES[k].name).join('・')}）`;
   const section = (heading, list, line) => (list.length ? [`${heading} ${list.length} 件`, ...list.map(line), ''] : []);
   return [
     [title, url].filter(Boolean).join('\n'),
     ...(from ? [`（${from} からリンクをたどりました）`] : []),
+    ...(stripe ? [] : [`（${host ? `${host} の店のページなので、` : ''}Stripe だけが求める項目は調べていません）`]),
     '',
     ...section('❌ 見つからない', of('missing'), (i) => `  ${i.name}${wants(i)}\n    ${i.note}\n    書くこと: ${i.how}`),
     ...section('⚠️ 確認が必要', of('review'), (i) => `  ${i.name}${wants(i)}\n    ${i.note}`),

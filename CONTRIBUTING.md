@@ -36,7 +36,7 @@ Some things to know before you start:
 
 ### Change the page checker
 
-The items are in `core/legal/disclosure.js`. Reproduce the misread in `core/test/disclosure.test.js` first, with an invented page. Items are "missing" only when that is certain, and "needs a look" when a person has to decide.
+The items are in `core/legal/disclosure.js`. Reproduce the misread in `core/test/disclosure.test.js` first, with an invented page. Pages laid out by a shop service such as BASE go in `core/test/shops.test.js`. Items are "missing" only when that is certain, and "needs a look" when a person has to decide.
 
 ### Change the database
 

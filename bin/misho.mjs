@@ -14,29 +14,30 @@ const USAGE = `使い方:
   misho check <config.json>  Misho の店の設定を調べる
 
 オプション:
-  --json      結果を JSON で出す
-  --version   バージョンを表示する
-  --help      この説明を表示する`;
+  --no-stripe  Stripe だけが求める項目を調べない（BASE と STORES の店では、付けなくても外す）
+  --json       結果を JSON で出す
+  --version    バージョンを表示する
+  --help       この説明を表示する`;
 
 function readInput(target) {
   const bytes = readFileSync(target === '-' ? 0 : target);
   return decodeText(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
 }
 
-async function check(target) {
+async function check(target, options) {
   if (target !== '-' && !existsSync(target)) {
-    if (/^https?:\/\//i.test(target)) return checkSite(target);
-    if (/^[\w-]+(?:\.[\w-]+)+(?:[/:?#]|$)/.test(target)) return checkSite(`https://${target}`);
+    if (/^https?:\/\//i.test(target)) return checkSite(target, options);
+    if (/^[\w-]+(?:\.[\w-]+)+(?:[/:?#]|$)/.test(target)) return checkSite(`https://${target}`, options);
     throw new Error(`ファイルが見つかりません: ${target}`);
   }
-  const { links, ...result } = checkDisclosure(readInput(target));
+  const { links, ...result } = checkDisclosure(readInput(target), options);
   return result;
 }
 
 const args = process.argv.slice(2);
 const flags = args.filter((a) => a.startsWith('--'));
 const [command, target, ...rest] = args.filter((a) => !a.startsWith('--'));
-const unknown = flags.find((f) => !['--json', '--version', '--help'].includes(f));
+const unknown = flags.find((f) => !['--no-stripe', '--json', '--version', '--help'].includes(f));
 
 try {
   if (flags.includes('--version')) console.log(VERSION);
@@ -47,7 +48,7 @@ try {
     console.log(flags.includes('--json') ? JSON.stringify({ ok, text }, null, 2) : text);
     process.exitCode = ok ? 0 : 1;
   } else {
-    const result = await check(target);
+    const result = await check(target, flags.includes('--no-stripe') ? { stripe: false } : {});
     console.log(flags.includes('--json') ? JSON.stringify(result, null, 2) : disclosureReport(result));
     process.exitCode = result.ok ? 0 : 1;
   }

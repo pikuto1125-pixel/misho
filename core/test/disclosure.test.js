@@ -207,6 +207,13 @@ test('支払時期と引渡時期: 方法だけで、時期が読み取れなけ
   assert.equal(withRow('DELIVERY', '決済完了後すぐにメールで届きます', '商品の引渡方法').status, 'ok');
 });
 
+test('販売価格以外の料金: 価格の欄に書いてあれば読み取り、金額が無ければ確認を促す', () => {
+  const fees = (price) => itemIn(table(rowsOf({ PRICE: ['販売価格', price], EXTRA_FEES: null })), 'EXTRA_FEES');
+  for (const price of ['3,000円（税込・送料無料）', '税込みです。<br>送料は全国一律 500円です。', '税込みです。配送料はかかりません。', '3,000円（税込・送料込）']) assert.equal(fees(price).status, 'ok', price);
+  for (const price of ['消費税込み。別途、配送料がかかります。', '税込みです。送料は商品のページをご確認ください。', '3,000円（税込）送料は別です', '送料別、消費税込み']) assert.match(fees(price).note, /いくらかかるのか/, price);
+  assert.equal(fees('3,000円（税込）').status, 'missing');
+});
+
 test('返品: 不備がある場合と、お客様の都合の場合の両方が書いてあるかを見る', () => {
   const ok = [
     'データが壊れている場合を除き、返品はお受けできません。', '不良品は交換します。それ以外の返品はお受けできません。', '商品の性質上、返品・返金は不可。二重に決済された場合は返金します。',
@@ -253,6 +260,11 @@ test('見出し: 「特定商取引法に基づく表記」などが無ければ
 });
 
 test('内容の中の「○○：」や、案内メニューの言葉を、項目名と取り違えない', () => {
+  // かっこの中の「：」では分けない
+  const [name, person] = ['NAME', 'RESPONSIBLE_PERSON'].map((id) => itemIn(table(rowsOf({ NAME: ['販売業者', '花子の店（代表者：山田 花子）'], RESPONSIBLE_PERSON: null })), id));
+  assert.deepEqual([name.value, person.status, person.value], ['花子の店（代表者：山田 花子）', 'ok', '山田 花子']);
+  assert.equal(withRow('NAME', '花子の店（代表者※）').status, 'ok');
+  for (const v of ['花子の店（代表者※）', '花子の店 代表電話 03-9999-0001', '花子の店。代表者の氏名は、お問い合わせください']) assert.notEqual(itemIn(table(rowsOf({ NAME: ['販売業者', v], RESPONSIBLE_PERSON: null })), 'RESPONSIBLE_PERSON').status, 'ok', v);
   const cell = table(rowsOf({ PAYMENT_TIMING: ['お支払い時期', 'クレジットカード：ご注文時<br>銀行振込：ご注文から 7 日以内'], NAME: ['販売業者', '山田花子（屋号：花子の店）'] }));
   assert.deepEqual(statuses(cell), COMPLETE);
   const text = `${TITLE}\n販売業者\n山田花子（屋号：花子の店）\nお支払い時期\n月額プラン：毎月 1 日\n年額プラン：お申込み時`;
@@ -280,6 +292,23 @@ test('閉じ忘れや余分なタグがあっても、表の対応がずれな�
 
 test('コピーした表では、項目名にほかの言葉が混ざっていても読み取る', () => {
   assert.equal(itemIn(`${TITLE}\nPro 版の販売価格\t1,500円（税込）`, 'PRICE').status, 'ok');
+  // セルの中で改行していると、続きは次の行になる
+  const address = itemIn(`${TITLE}\n所在地\t〒100-0001\n東京都千代田区架空町1-1\n電話番号\t03-9999-0001`, 'ADDRESS');
+  assert.deepEqual([address.status, address.value], ['ok', '〒100-0001 東京都千代田区架空町1-1']);
+});
+
+test('コピーした文章に「<span>」のような字が混ざっていても、文章として読む', () => {
+  const text = LAYOUTS['コピーした文章（1 行ずつ）'](rowsOf());
+  assert.deepEqual(statuses(`商品一覧<span>NEW</span>\n${text}`), COMPLETE);
+  assert.equal(itemIn('<p>販売業者：山田花子</p>', 'NAME').status, 'ok');
+});
+
+test('記号で見出しにした短い行は、ほかの言葉が混ざっていても項目名とみなす', () => {
+  for (const [open, close] of [['■', ''], ['【', '】'], ['◆ ', '']]) {
+    const text = `${TITLE}\n${open}商品発送までの期間${close}\n3日以内に発送します\n${open}サイズ違いなどの返品${close}\nお客様のご都合による返品はお受けできません。不良品は交換します`;
+    assert.deepEqual([itemIn(text, 'DELIVERY').value, itemIn(text, 'RETURNS').status], ['3日以内に発送します', 'ok'], open);
+  }
+  assert.notEqual(itemIn(`${TITLE}\n商品発送までの期間\n3日以内に発送します`, 'DELIVERY').value, '3日以内に発送します'); // 記号が無ければ、文と区別がつかない
 });
 
 test('Misho が作る特商法表記は、どの表示方式でも「見つからない」が 0 件', () => {
@@ -313,6 +342,12 @@ test('結果には、すべての検査項目が決まった順で入る', () =>
 test('読み取った内容は、ページに書いてあるとおりに返す', () => {
   assert.equal(withRow('PAYMENT_METHOD', 'クレジットカード（ＶＩＳＡ）<br>銀行振込').value, 'クレジットカード（ＶＩＳＡ）');
   assert.equal(withRow('PAYMENT_METHOD', '').value, '');
+  // 欄の中でくり返した項目名は省く。料金の名前は、それ自体が内容なので残す
+  assert.equal(withRow('PAYMENT_METHOD', '支払方法：<br>カード（ＶＩＳＡ）').value, 'カード（ＶＩＳＡ）');
+  assert.equal(withRow('PAYMENT_METHOD', '支払方法：カード（ＶＩＳＡ）').value, 'カード（ＶＩＳＡ）');
+  assert.equal(withRow('EXTRA_FEES', '配送料<br>代引手数料').value, '配送料');
+  assert.equal(withRow('EXTRA_FEES', '送料：５００円').value, '送料：５００円');
+  assert.equal(withRow('PAYMENT_TIMING', '前払い（ＶＩＳＡ）', 'お支払い方法・時期').value, '前払い（ＶＩＳＡ）');
   for (const i of checkDisclosure('').items) assert.ok(i.name && i.how && i.by.length, i.id);
 });
 
@@ -324,7 +359,7 @@ test('壊れた HTML や、わざと重くした入力でも、止まらずに�
     const at = random(source.length);
     checkDisclosure(source.slice(0, at) + ['<', '>', '"', '</', '&#x110000;', '<td', '<!--', ''][random(8)] + source.slice(at + random(40)));
   }
-  const heavy = ['<svg>', '<a href="x>', "<a title='x\" >", '<div>販売業者', '<p>a', '<table><tr><th>販売価格<td>', '<dl><dt>販売価格<dd>', '<', '<!--', 'a', '__a', '{{', '」', '販売業者：', '0', '+1-', '&#x'].map((s) => s.repeat(100_000));
+  const heavy = ['<svg>', '<a href="x>', "<a title='x\" >", '<div>販売業者', '<p>a', '<table><tr><th>販売価格<td>', '<dl><dt>販売価格<dd>', '<canvas>', '<img>', '<div><h3>所在地</h3>', '<dl><dt>会社概要<dd><p>会社名<p>花子', '事業者の連絡先\n', '特定商取引法に基づく表記\n', '■商品発送までの期間\n', '代表者：', '送料無', '<', '<!--', 'a', '__a', '{{', '」', '販売業者：', '0', '+1-', '&#x'].map((s) => s.repeat(100_000));
   // どれも 1 秒前後で終わる。入力の長さの 2 乗で遅くなる書き方をすると、10 秒を超える
   for (const input of heavy) {
     for (const start of ['', '<p>']) { // 文章として読む場合と、HTML として読む場合
