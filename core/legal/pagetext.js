@@ -295,7 +295,7 @@ function splitLabel({ text, lead, link }, itemsOf) {
   // 「■商品発送までの期間」「【お客様都合の返品】」：記号で見出しにした短い行は、ほかの言葉が混ざっていても項目名とみなす
   if (/^(?:[■□●◆◇▼▶★◎].{2,30}|[【[〔《][^】\]〕》]{2,30}[】\]〕》])$/.test(s) && !/[。、!?:]/.test(s) && isLabel(s)) return { label: text, value: '', bare: true };
   const colon = /^([^:]{1,30}?)\s*:\s*(.*)$/.exec(s);
-  if (colon && !/[。!?]|\([^)]*$/.test(colon[1]) && isLabel(colon[1])) return { label: colon[1], value: colon[2], bare: isLabel(colon[1], true) };
+  if (colon && !/[。!?]/.test(colon[1]) && isLabel(colon[1])) return { label: colon[1], value: colon[2], bare: isLabel(colon[1], true) };
   if (lead && lead !== text && isLabel(lead, true)) return { label: lead, value: tidy(text.slice(lead.length)), bare: true };
   const bracket = /^[■□●○◆◇▼▽•・*※\s]*[【[「『〔<《〈]([^】\]」』〕>》〉]{1,30})[】\]」』〕>》〉]\s*(.+)$/.exec(s);
   if (bracket && isLabel(bracket[1], true)) return { label: bracket[1], value: bracket[2], bare: true };

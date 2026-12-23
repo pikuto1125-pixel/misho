@@ -45,6 +45,8 @@ const PAGES = {
   // 1 つ目のリンク先は見出しの無い表記、2 つ目は法律の解説
   '/two-links': html('花子の店', '<a href="/untitled">特商法</a><a href="/privacy-old">特定商取引法の解説</a>'),
   '/untitled': html('会社案内', table(ROWS)),
+  // BASE の店：どのページにも、特商法表記へのリンクがある
+  '/base-shop': html('特定商取引法に基づく表記', `${ROWS.map(([k, v]) => `<h3>${k === '電話番号' ? '事業者の連絡先' : k}</h3><p>${v}</p>`).join('')}<h3>営業時間・ショップ情報など</h3><p>不定休</p><a href="/tokusho.html">特定商取引法に基づく表記</a>`),
   '/anchor': html('花子の店', '<a href="#law">特定商取引法に基づく表記</a><p>準備中です</p>'),
   '/no-link': html('花子の店', '<a href="/about">店について</a><p>ようこそ</p>'),
   '/script-only': html('花子の店', '<div id="root"></div><script src="/app.js"></script>'),
@@ -99,6 +101,19 @@ test('リンクが複数あるときは、いちばん項目が揃っている�
   const r = await site('/two-links');
   assert.equal(r.url, `${base}/untitled`);
   assert.deepEqual(flagged(r), ['TITLE']);
+});
+
+test('BASE の店の表記を直接指定すると、リンクをたどらずに、そのページだけを読む', async () => {
+  const r = await site('/base-shop');
+  assert.deepEqual([r.host, r.url, requests], ['BASE', `${base}/base-shop`, ['GET /base-shop']]);
+});
+
+test('Stripe だけが求める項目を外して調べる', async () => {
+  assert.deepEqual(flagged(await site('/untitled')), ['TITLE']);
+  assert.deepEqual(flagged(await checkSite(`${base}/untitled`, { stripe: false })), []);
+  const [on, off] = [await run(['check', `${base}/untitled`]), await run(['check', `${base}/untitled`, '--no-stripe'])];
+  assert.match(on.stdout, /確認が必要 1 件/);
+  assert.doesNotMatch(off.stdout, /確認が必要/);
 });
 
 test('転送と、日本語の文字コードに対応する', async () => {

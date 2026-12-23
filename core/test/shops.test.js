@@ -48,6 +48,12 @@ test('BASE: 書いてあるページに、「見つからない」と言わな�
   }
 });
 
+test('BASE: Stripe の項目も調べるよう指定すると、返品の書き方も見る', () => {
+  const r = checkDisclosure(basePage(), { stripe: true });
+  assert.equal(at(r, 'RETURNS').status, 'ok');
+  assert.deepEqual([at(r, 'EMAIL').status, at(r, 'EMAIL').value], ['review', '']); // 「お問い合わせ対応時間」の内容を、連絡先として見せない
+});
+
 test('BASE: 本当に足りないものは見つける', () => {
   for (const render of [basePage, baseText]) {
     assert.deepEqual(flagged(checkDisclosure(render({ returns: '' }))), ['△PHONE', '△EXTRA_FEES', '×RETURNS']);
@@ -89,10 +95,10 @@ test('STORES: 1 つの欄の中に並んだ会社名や電話番号を、別々�
 // ---- Shopify など：同じページの上下に、似た言葉のある案内や広告が並ぶ ----
 
 const shopPage = (rows, extra = '') => `<!DOCTYPE html><html lang="ja"><head><title>特定商取引法に基づく表記 – 花子の店</title></head><body>
-<div class="top"><p>メール</p><p>Twitter Facebook</p><h3>お問い合わせ</h3><p>フォームは24時間受付</p></div>
+<div class="top"><p>メール</p><p>Twitter Facebook</p><h3>お問い合わせ</h3><p>フォームは24時間受付</p><h3>お支払い方法</h3><p>VISA JCB</p><h3>送料</h3><p>期間限定で無料</p></div>
 <div class="policy"><h1>特定商取引法に基づく表記</h1><table>${rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('')}</table></div>${extra}
 <section><h2>初回限定価格の定期コースでおトクに</h2><p>はじめての方は、お試し価格で始められます。</p></section>
-<div class="cart"><h3>お支払い方法</h3><p>VISA JCB</p><p>小計 ¥0</p></div></body></html>`;
+<div class="cart"><p>小計 ¥0</p></div></body></html>`;
 const SHOP = [
   ['販売業者', '株式会社花子商店'], ['運営責任者', '山田花子'], ['所在地', '東京都千代田区架空町1-1'], ['電話', '03-9999-0001'], ['メールアドレス', 'shop@hanako.example'],
   ['販売価格', '税込 3,000円'], ['送料', '全国一律 500円'], ['支払方法', 'クレジットカード'], ['支払時期', 'ご注文時'], ['引渡時期', '3日以内に発送'], ['返品', '不良品のみ、7日以内に交換します。お客様のご都合による返品はお受けできません。'],
@@ -102,6 +108,8 @@ test('ページの上下にある案内や広告を、項目の内容と取り�
   const r = checkDisclosure(shopPage(SHOP));
   assert.deepEqual(flagged(r), []);
   assert.deepEqual(['PHONE', 'EMAIL', 'PRICE', 'EXTRA_FEES', 'PAYMENT_METHOD'].map((id) => at(r, id).value), ['03-9999-0001', 'shop@hanako.example', '税込 3,000円', '送料: 全国一律 500円', 'クレジットカード']);
+  const copied = `お支払い方法\nVISA JCB\n送料\n期間限定で無料\n特定商取引法に基づく表記\n${SHOP.map((row) => row.join('\n')).join('\n')}`;
+  assert.deepEqual(['EXTRA_FEES', 'PAYMENT_METHOD'].map((id) => at(checkDisclosure(copied), id).value), ['送料: 全国一律 500円', 'クレジットカード']);
   // 価格の項目が無いとき、広告の「初回限定価格」を価格とみなさない。買い物かごの金額があるので、確認を促す
   const price = at(checkDisclosure(shopPage(SHOP.filter(([k]) => k !== '販売価格'))), 'PRICE');
   assert.deepEqual([price.status, price.value], ['review', '']);
@@ -116,7 +124,7 @@ test('表の外に書いてある項目も、見落とさない', () => {
 
 test('番号やアドレスが画像のときは、「見つからない」ではなく、目で確かめるよう促す', () => {
   const swap = (label, value) => checkDisclosure(shopPage(SHOP.map(([k, v]) => [k, k === label ? value : v])));
-  assert.match(at(swap('電話', '<img src="tel.png">'), 'PHONE').note, /画像/);
+  for (const drawn of ['<img src="tel.png">', '<canvas></canvas>', '<canvas width="200">']) assert.match(at(swap('電話', drawn), 'PHONE').note, /画像/, drawn);
   assert.match(at(swap('メールアドレス', '<img src="mail.png" alt="">'), 'EMAIL').note, /画像/);
   assert.match(at(swap('電話', ''), 'PHONE').note, /内容が空/);
 });

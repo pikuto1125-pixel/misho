@@ -207,6 +207,12 @@ test('支払時期と引渡時期: 方法だけで、時期が読み取れなけ
   assert.equal(withRow('DELIVERY', '決済完了後すぐにメールで届きます', '商品の引渡方法').status, 'ok');
 });
 
+test('販売価格: 同じページの料金表を指していれば、そちらの税込の表示を見る', () => {
+  const page = (list) => table(rowsOf({ PRICE: ['販売価格', '料金表に記載のとおり'] })) + `<section><h2>プランと料金表</h2><p>${list}</p></section>`;
+  assert.equal(itemIn(page('ライト 500円（税込）'), 'PRICE').status, 'ok');
+  assert.match(itemIn(page('ライト 500円'), 'PRICE').note, /税込かどうか/);
+});
+
 test('販売価格以外の料金: 価格の欄に書いてあれば読み取り、金額が無ければ確認を促す', () => {
   const fees = (price) => itemIn(table(rowsOf({ PRICE: ['販売価格', price], EXTRA_FEES: null })), 'EXTRA_FEES');
   for (const price of ['3,000円（税込・送料無料）', '税込みです。<br>送料は全国一律 500円です。', '税込みです。配送料はかかりません。', '3,000円（税込・送料込）']) assert.equal(fees(price).status, 'ok', price);
@@ -263,6 +269,7 @@ test('内容の中の「○○：」や、案内メニューの言葉を、項�
   // かっこの中の「：」では分けない
   const [name, person] = ['NAME', 'RESPONSIBLE_PERSON'].map((id) => itemIn(table(rowsOf({ NAME: ['販売業者', '花子の店（代表者：山田 花子）'], RESPONSIBLE_PERSON: null })), id));
   assert.deepEqual([name.value, person.status, person.value], ['花子の店（代表者：山田 花子）', 'ok', '山田 花子']);
+  assert.equal(withRow('NAME', 'オンラインショップ花子：山田花子').value, 'オンラインショップ花子：山田花子');
   assert.equal(withRow('NAME', '花子の店（代表者※）').status, 'ok');
   for (const v of ['花子の店（代表者※）', '花子の店 代表電話 03-9999-0001', '花子の店。代表者の氏名は、お問い合わせください']) assert.notEqual(itemIn(table(rowsOf({ NAME: ['販売業者', v], RESPONSIBLE_PERSON: null })), 'RESPONSIBLE_PERSON').status, 'ok', v);
   const cell = table(rowsOf({ PAYMENT_TIMING: ['お支払い時期', 'クレジットカード：ご注文時<br>銀行振込：ご注文から 7 日以内'], NAME: ['販売業者', '山田花子（屋号：花子の店）'] }));
