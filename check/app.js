@@ -24,7 +24,7 @@ function row({ id, name, by, how, status, note, value }, index) {
   } else {
     cell.append(el('span', 'guide', how));
   }
-  const heading = el('th', '', name, el('span', 'by', by.map((k) => SOURCES[k].name).join('・')));
+  const heading = el('th', '', name, ' ', el('span', 'by', by.map((k) => SOURCES[k].name).join('・')));
   heading.scope = 'row';
   const line = el('tr', status ?? '', heading, cell);
   line.id = id;
